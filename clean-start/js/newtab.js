@@ -24,9 +24,11 @@
     bgMode: 'default',
     bgColor: '#1b2621',
     veil: 25,
+    veilFocus: 55,
     showClock: true,
     theme: 'system',
     layout: 'grid',
+    dockCount: 9,
     focusMode: false,
     reduceMotion: false
   };
@@ -152,6 +154,19 @@
     return Math.max(0, Math.min(70, Math.round(n)));
   }
 
+  // 聚焦遮罩上限更高：二级面板下需要更深的压暗
+  function clampVeilFocus(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.veilFocus; }
+    return Math.max(0, Math.min(85, Math.round(n)));
+  }
+
+  function clampDockCount(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.dockCount; }
+    return Math.max(4, Math.min(20, Math.round(n)));
+  }
+
   function sanitizeSettings(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validIds = ENGINES.map(function (e) { return e.id; }).concat('custom');
@@ -164,9 +179,11 @@
       bgMode: ['image', 'color', 'default'].indexOf(src.bgMode) >= 0 ? src.bgMode : 'default',
       bgColor: /^#[0-9a-f]{6}$/i.test(String(src.bgColor || '')) ? src.bgColor : DEFAULT_SETTINGS.bgColor,
       veil: clampVeil(src.veil === undefined ? DEFAULT_SETTINGS.veil : src.veil),
+      veilFocus: clampVeilFocus(src.veilFocus === undefined ? DEFAULT_SETTINGS.veilFocus : src.veilFocus),
       showClock: src.showClock === undefined ? true : !!src.showClock,
       theme: THEMES.indexOf(src.theme) >= 0 ? src.theme : DEFAULT_SETTINGS.theme,
       layout: LAYOUTS.indexOf(src.layout) >= 0 ? src.layout : DEFAULT_SETTINGS.layout,
+      dockCount: clampDockCount(src.dockCount === undefined ? DEFAULT_SETTINGS.dockCount : src.dockCount),
       focusMode: src.focusMode === undefined ? false : !!src.focusMode,
       reduceMotion: src.reduceMotion === undefined ? false : !!src.reduceMotion
     };
@@ -187,6 +204,8 @@
       if (!/^[a-z0-9_-]{1,40}$/i.test(id) || seen[id]) { id = uid(); }
       seen[id] = true;
       const clean = { id: id, name: name, url: url };
+      // 是否固定到底部 dock：旧数据没有该字段时视为固定
+      clean.pinned = item.pinned === undefined ? true : !!item.pinned;
       // 自定义颜色：仅接受 6 位 hex；自定义图标：仅接受白名单内位图 data URL（拒绝 http(s) 与 SVG）
       if (/^#[0-9a-f]{6}$/i.test(String(item.color || ''))) { clean.color = item.color; }
       if (SAFE_DATA_IMAGE.test(String(item.icon || ''))) { clean.icon = item.icon; }
@@ -211,11 +230,18 @@
   let focusExpanded = false;
   let savingLink = false;
   let pendingConfirm = null;
+  // 聚焦遮罩的两个触发源互相独立，避免搜索框失焦把面板的遮罩一起关掉。
+  // armed：首屏的自动聚焦是程序化聚焦，不算用户意图；用户真的动过鼠标 / 键盘后才允许触发。
+  let focusVeilArmed = false;
+  let panelVeilOpen = false;
   let toastTimer = null;
   let toastHideTimer = null;
   let settingsTimer = null;
   const layerTimers = new WeakMap();
   const layerStack = [];
+  // dock 与面板各自维护一份 id → 元素 的缓存，保证 keyed 复用互不干扰
+  const dockTiles = new Map();
+  const panelTiles = new Map();
 
   const root = document.documentElement;
   const systemDarkMql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -226,6 +252,7 @@
   function $(id) { return document.getElementById(id); }
 
   const bgLayer = $('bg-layer');
+  const bgVeil = $('bg-veil');
   const clockBlock = $('clock-block');
   const clock = $('clock');
   const clockTime = $('clock-time');
@@ -238,10 +265,16 @@
   const calcResult = $('calc-result');
   const calcCopy = $('calc-copy');
   const grid = $('grid');
+  const dockAll = $('dock-all');
+  const dockPanel = $('dock-panel');
+  const dockPanelClose = $('dock-panel-close');
+  const dockPanelCard = dockPanel.querySelector('.dock-panel-card');
+  const panelGrid = $('panel-grid');
   const emptyTip = $('empty-tip');
   const focusToggleBtn = $('focus-toggle-btn');
   const settingsBtn = $('settings-btn');
   const drawer = $('drawer');
+  const drawerBody = drawer.querySelector('.drawer-body');
   const drawerScrim = $('drawer-scrim');
   const drawerClose = $('drawer-close');
   const themeChoices = $('theme-choices');
@@ -265,6 +298,11 @@
   const veilRange = $('veil-range');
   const veilValue = $('veil-value');
   const veilRow = document.querySelector('.veil-row');
+  const veilFocusRow = $('veil-focus-row');
+  const veilFocusRange = $('veil-focus-range');
+  const veilFocusValue = $('veil-focus-value');
+  const dockCountRange = $('dock-count-range');
+  const dockCountValue = $('dock-count-value');
   const clockToggle = $('clock-toggle');
   const focusToggle = $('focus-toggle');
   const motionToggle = $('motion-toggle');
@@ -279,6 +317,7 @@
   const linkUrl = $('link-url');
   const linkColor = $('link-color');
   const linkColorReset = $('link-color-reset');
+  const linkPinned = $('link-pinned');
   const iconUpload = $('icon-upload');
   const iconFile = $('icon-file');
   const iconReset = $('icon-reset');
@@ -542,6 +581,24 @@
     closeLayer(drawer);
   }
 
+  // 「所有捷径」面板：走 openLayer / closeLayer，自动获得焦点移入、焦点陷阱与关闭后归还
+  function openDockPanel() {
+    renderPanelGrid();
+    dockAll.setAttribute('aria-expanded', 'true');
+    openLayer(dockPanel);
+    panelVeilOpen = true;
+    syncFocusVeil();
+  }
+
+  function closeDockPanel() {
+    dockAll.setAttribute('aria-expanded', 'false');
+    closeLayer(dockPanel);
+    panelVeilOpen = false;
+    syncFocusVeil();
+    // 面板里可能刚改过固定状态 / 顺序，回到一级时同步底栏
+    renderDock();
+  }
+
   function confirmAction(text, onOk) {
     confirmText.textContent = text;
     pendingConfirm = onOk;
@@ -634,6 +691,8 @@
   function syncSettingsPanels() {
     if (clockToggle) { clockToggle.checked = !!state.settings.showClock; }
     if (focusToggle) { focusToggle.checked = !!state.settings.focusMode; }
+    if (dockCountRange) { dockCountRange.value = String(state.settings.dockCount); }
+    if (dockCountValue) { dockCountValue.textContent = String(state.settings.dockCount); }
     syncMotionPanel();
     syncLayoutPanel();
   }
@@ -689,11 +748,13 @@
     const exact = !!(src && info && info.w && info.h);
 
     if (exact) {
+      // 聚焦遮罩会让 #bg-layer 整体 scale，折射副本必须同步放大，否则玻璃里的壁纸会和外部错位
+      const zoom = root.dataset.focusVeil === 'on' ? 1.035 : 1;
       const scale = Math.max(vw / info.w, vh / info.h);
-      const bw = info.w * scale;
-      const bh = info.h * scale;
-      const baseX = -(bw - vw) / 2;
-      const baseY = -(bh - vh) / 2;
+      const bw = info.w * scale * zoom;
+      const bh = info.h * scale * zoom;
+      const baseX = (vw - bw) / 2;
+      const baseY = (vh - bh) / 2;
       root.style.setProperty('--lens-size', Math.round(bw) + 'px ' + Math.round(bh) + 'px');
       Array.prototype.forEach.call(document.querySelectorAll('.glass'), function (el) {
         const r = el.getBoundingClientRect();
@@ -744,6 +805,14 @@
   // 视口变化或页面滚动后，折射副本的原点必须重新计算，否则会和壁纸错位
   window.addEventListener('resize', scheduleLensAlign, { passive: true });
   window.addEventListener('scroll', scheduleLensAlign, { passive: true });
+  // 层内滚动容器同理：卡片内容滚动后，里面每块玻璃的视口坐标都变了
+  dockPanelCard.addEventListener('scroll', scheduleLensAlign, { passive: true });
+  drawerBody.addEventListener('scroll', scheduleLensAlign, { passive: true });
+
+  // 放大过渡期间每帧位置都在变，过渡结束后再对齐一次，避免停在中间态
+  bgLayer.addEventListener('transitionend', function (e) {
+    if (e.propertyName === 'transform') { scheduleLensAlign(); }
+  });
 
   /* ---------------- 持久化（大图单独存，settings 轻量 + 防抖） ---------------- */
 
@@ -767,6 +836,44 @@
   /* ---------------- 背景 ---------------- */
 
   function cssUrl(src) { return 'url(' + JSON.stringify(src) + ')'; }
+
+  // 遮罩只在自定义图片 / 纯色背景下生效（默认背景自带渐变与明暗层次）
+  function veilDepth() {
+    const mode = state.settings.bgMode;
+    return mode === 'image' || mode === 'color';
+  }
+
+  function focusVeilActive() {
+    // 面板本身由用户手势打开，不需要门控
+    if (panelVeilOpen) { return true; }
+    return focusVeilArmed && searchForm.contains(document.activeElement);
+  }
+
+  // 唯一写遮罩的地方：applyBackground 与聚焦状态变化都走这里，避免两处打架
+  function applyVeil() {
+    const s = state.settings;
+    const v = veilDepth() ? (focusVeilActive() ? s.veilFocus : s.veil) / 100 : 0;
+    root.style.setProperty('--veil', String(v));
+    bgVeil.style.opacity = String(v);
+  }
+
+  function setFocusVeil(on) {
+    root.dataset.focusVeil = on ? 'on' : 'off';
+    applyVeil();
+    scheduleLensAlign();
+  }
+
+  function syncFocusVeil() {
+    setFocusVeil(focusVeilActive());
+  }
+
+  // 任何一次真实交互（鼠标按下 / 按键）之后，搜索框聚焦才被视为「用户在聚焦」
+  function armFocusVeil() {
+    if (focusVeilArmed) { return; }
+    focusVeilArmed = true;
+    // 延到本次事件处理完再同步：pointerdown 早于焦点变化，立刻同步会先亮后灭
+    setTimeout(syncFocusVeil, 0);
+  }
 
   function applyBackground() {
     const s = state.settings;
@@ -794,8 +901,7 @@
     // 玻璃内部的折射层复用同一份壁纸/底色
     root.style.setProperty('--glass-bg', glassBg);
 
-    const veil = (s.bgMode === 'image' || s.bgMode === 'color') ? s.veil / 100 : 0;
-    root.style.setProperty('--veil', String(veil));
+    applyVeil();
     scheduleLensAlign();
   }
 
@@ -817,9 +923,13 @@
     });
     bgImagePanel.hidden = mode !== 'image';
     bgColorPanel.hidden = mode !== 'color';
-    veilRow.dataset.disabled = mode === 'default' ? 'true' : 'false';
+    const disabled = mode === 'default' ? 'true' : 'false';
+    veilRow.dataset.disabled = disabled;
+    if (veilFocusRow) { veilFocusRow.dataset.disabled = disabled; }
     veilRange.value = String(state.settings.veil);
     veilValue.textContent = state.settings.veil + '%';
+    if (veilFocusRange) { veilFocusRange.value = String(state.settings.veilFocus); }
+    if (veilFocusValue) { veilFocusValue.textContent = state.settings.veilFocus + '%'; }
     bgColor.value = state.settings.bgColor;
     Array.prototype.forEach.call(swatchesEl.querySelectorAll('.swatch'), function (sw) {
       const active = sw.dataset.color.toLowerCase() === state.settings.bgColor.toLowerCase();
@@ -1121,12 +1231,15 @@
     return span;
   }
 
-  function makeTile(link) {
+  // mode = 'dock'：底部小图标（不加 .glass、不挂编辑/删除）；'panel'：二级面板里的完整卡片
+  function makeTile(link, mode) {
+    const dockMode = mode === 'dock';
     const a = document.createElement('a');
-    a.className = 'tile glass';
+    a.className = dockMode ? 'tile tile--dock' : 'tile glass';
     a.href = safeHttpUrl(link.url) || '#';
     a.title = link.name + '\n' + link.url;
-    a.draggable = true;
+    // dock 只负责打开，排序在「所有捷径」面板里做
+    a.draggable = !dockMode;
     a.dataset.id = link.id;
     a.dataset.url = link.url;
     a.dataset.name = link.name;
@@ -1160,14 +1273,16 @@
     name.className = 'tile-name';
     name.textContent = link.name;
 
-    const actions = document.createElement('div');
-    actions.className = 'tile-actions';
-    actions.appendChild(makeActionButton('edit', link));
-    actions.appendChild(makeActionButton('del', link));
-
     a.appendChild(icon);
     a.appendChild(name);
-    a.appendChild(actions);
+
+    if (!dockMode) {
+      const actions = document.createElement('div');
+      actions.className = 'tile-actions';
+      actions.appendChild(makeActionButton('edit', link));
+      actions.appendChild(makeActionButton('del', link));
+      a.appendChild(actions);
+    }
     return a;
   }
 
@@ -1187,56 +1302,92 @@
     tile.dataset.name = link.name;
   }
 
-  function renderLinks() {
-    let add = grid.querySelector('.tile.add');
-    if (!add) { add = makeAddTile(); }
+  // 底部一行显示哪些：固定过的按原顺序取前 dockCount 个
+  function dockLinks() {
+    return state.links.filter(function (l) {
+      return l.pinned !== false;
+    }).slice(0, state.settings.dockCount);
+  }
 
-    const existing = new Map();
-    Array.prototype.forEach.call(grid.querySelectorAll('.tile[data-id]'), function (el) {
-      existing.set(el.dataset.id, el);
-    });
-
+  // 按 id 复用 DOM：只有 url / 颜色 / 图标变了才重建，避免 favicon 被重复请求
+  function syncTiles(container, links, mode, cache, addEl) {
     const desired = [];
-    state.links.forEach(function (link) {
-      let tile = existing.get(link.id);
+    const alive = Object.create(null);
+
+    links.forEach(function (link) {
+      let tile = cache.get(link.id);
       if (tile && (
         tile.dataset.url !== link.url ||
         tile.dataset.color !== (link.color || '') ||
         tile.dataset.icon !== (link.icon || '')
       )) {
         tile.remove();
-        existing.delete(link.id);
+        cache.delete(link.id);
         tile = null;
       }
       if (!tile) {
-        tile = makeTile(link);
-        existing.set(link.id, tile);
+        tile = makeTile(link, mode);
+        cache.set(link.id, tile);
       } else if (tile.dataset.name !== link.name) {
         updateTileLabel(tile, link);
       }
+      alive[link.id] = true;
       desired.push(tile);
     });
 
-    existing.forEach(function (el) {
-      if (desired.indexOf(el) === -1) { el.remove(); }
+    Array.from(cache.keys()).forEach(function (id) {
+      if (alive[id]) { return; }
+      const el = cache.get(id);
+      if (el) { el.remove(); }
+      cache.delete(id);
     });
 
-    let cursor = grid.firstElementChild;
+    let cursor = container.firstElementChild;
     desired.forEach(function (tile) {
       if (cursor === tile) {
         cursor = cursor.nextElementSibling;
         return;
       }
-      grid.insertBefore(tile, cursor === add ? add : cursor);
+      const ref = cursor && cursor !== addEl ? cursor : addEl;
+      container.insertBefore(tile, ref || null);
     });
 
-    if (grid.lastElementChild !== add) { grid.appendChild(add); }
-    emptyTip.hidden = state.links.length > 0;
+    if (addEl && container.lastElementChild !== addEl) { container.appendChild(addEl); }
+  }
+
+  function ensureAddTile() {
+    let add = panelGrid.querySelector('.tile.add');
+    if (!add) {
+      add = makeAddTile();
+      panelGrid.appendChild(add);
+    }
+    return add;
+  }
+
+  function renderDock() {
+    const list = dockLinks();
+    syncTiles(grid, list, 'dock', dockTiles, null);
+    grid.hidden = list.length === 0;
+    emptyTip.hidden = list.length > 0;
+    emptyTip.textContent = state.links.length === 0
+      ? '还没有捷径，点「全部捷径」里的「添加」新建一个吧'
+      : '底栏还没有固定的捷径，点「全部捷径」把其中几个设为「在底部显示」';
     updateTileIndices();
     scheduleLensAlign();
   }
 
-  // 前 10 张卡片显示 1–9 / 0 角标，与数字键直达一一对应
+  function renderPanelGrid() {
+    syncTiles(panelGrid, state.links, 'panel', panelTiles, ensureAddTile());
+    scheduleLensAlign();
+  }
+
+  function renderLinks() {
+    renderDock();
+    // 面板只在打开过 / 正在打开时渲染，避免无谓地提前请求面板内图标的 favicon
+    if (!dockPanel.hidden) { renderPanelGrid(); }
+  }
+
+  // dock 前 10 张显示 1–9 / 0 角标，与数字键直达一一对应；面板内不显示角标
   function updateTileIndices() {
     const tiles = grid.querySelectorAll('.tile[data-id]');
     Array.prototype.forEach.call(tiles, function (tile, idx) {
@@ -1257,24 +1408,28 @@
   }
 
   function ensureAddLast() {
-    const add = grid.querySelector('.tile.add');
-    if (add && grid.lastElementChild !== add) { grid.appendChild(add); }
+    const add = panelGrid.querySelector('.tile.add');
+    if (add && panelGrid.lastElementChild !== add) { panelGrid.appendChild(add); }
   }
 
   function saveOrder() {
-    const ids = Array.prototype.map.call(grid.querySelectorAll('.tile[data-id]'), function (el) {
+    const ids = Array.prototype.map.call(panelGrid.querySelectorAll('.tile[data-id]'), function (el) {
       return el.dataset.id;
     });
+    // 面板里的 id 必须覆盖全部捷径，否则宁可放弃这次排序
+    if (ids.length !== state.links.length) { return; }
     const byId = new Map(state.links.map(function (l) { return [l.id, l]; }));
     state.links = ids.map(function (id) { return byId.get(id); }).filter(Boolean);
     persistLinks();
+    // 立即同步一级界面：dock 顺序与数字键角标都不该等到关面板才更新
+    renderDock();
   }
 
   /* ---------------- 拖拽（缓存 rect，避免 dragover 强制同步布局） ---------------- */
 
   function refreshDragRects() {
     dragRects = [];
-    Array.prototype.forEach.call(grid.querySelectorAll('.tile[data-id]'), function (el) {
+    Array.prototype.forEach.call(panelGrid.querySelectorAll('.tile[data-id]'), function (el) {
       if (el === dragEl) { return; }
       const r = el.getBoundingClientRect();
       dragRects.push({
@@ -1297,7 +1452,7 @@
     return best;
   }
 
-  grid.addEventListener('dragstart', function (e) {
+  panelGrid.addEventListener('dragstart', function (e) {
     const tile = e.target.closest ? e.target.closest('.tile[data-id]') : null;
     if (!tile) { return; }
     dragEl = tile;
@@ -1309,7 +1464,7 @@
     }
   });
 
-  grid.addEventListener('dragover', function (e) {
+  panelGrid.addEventListener('dragover', function (e) {
     if (!dragEl) { return; }
     e.preventDefault();
     if (e.dataTransfer) { e.dataTransfer.dropEffect = 'move'; }
@@ -1320,21 +1475,19 @@
       : e.clientX > target.left + target.width / 2;
     const ref = after ? target.el.nextElementSibling : target.el;
     if (ref === dragEl || dragEl.nextElementSibling === ref) { return; }
-    grid.insertBefore(dragEl, ref);
+    panelGrid.insertBefore(dragEl, ref);
     refreshDragRects();
-    updateTileIndices();
   });
 
-  grid.addEventListener('drop', function (e) { e.preventDefault(); });
+  panelGrid.addEventListener('drop', function (e) { e.preventDefault(); });
 
-  grid.addEventListener('dragend', function () {
+  panelGrid.addEventListener('dragend', function () {
     if (!dragEl) { return; }
     dragEl.classList.remove('dragging');
     dragEl = null;
     dragRects = [];
     ensureAddLast();
     saveOrder();
-    updateTileIndices();
   });
 
   /* ---------------- 添加 / 编辑卡片 ---------------- */
@@ -1351,6 +1504,7 @@
     linkModalTitle.textContent = link ? '编辑快捷方式' : '添加快捷方式';
     linkName.value = link ? link.name : '';
     linkUrl.value = link ? link.url : '';
+    if (linkPinned) { linkPinned.checked = link ? link.pinned !== false : true; }
     editingColor = link && /^#[0-9a-f]{6}$/i.test(String(link.color || '')) ? link.color : '';
     editingIcon = link && SAFE_DATA_IMAGE.test(String(link.icon || '')) ? link.icon : '';
     if (linkColor) { linkColor.value = editingColor || '#b7ef5c'; }
@@ -1373,6 +1527,7 @@
     const finalName = linkName.value.trim().slice(0, 60) || hostOf(finalUrl);
     const finalColor = /^#[0-9a-f]{6}$/i.test(String(editingColor || '')) ? editingColor : '';
     const finalIcon = editingIcon && SAFE_DATA_IMAGE.test(editingIcon) ? editingIcon : '';
+    const finalPinned = linkPinned ? !!linkPinned.checked : true;
     const wasEditing = !!editingId;
 
     if (editingId) {
@@ -1380,12 +1535,13 @@
       if (item) {
         item.name = finalName;
         item.url = finalUrl;
+        item.pinned = finalPinned;
         if (finalColor) { item.color = finalColor; } else { delete item.color; }
         if (finalIcon) { item.icon = finalIcon; } else { delete item.icon; }
       }
     } else {
       if (state.links.length >= MAX_LINKS) { toast('捷径数量已达上限 ' + MAX_LINKS); return; }
-      const item = { id: uid(), name: finalName, url: finalUrl };
+      const item = { id: uid(), name: finalName, url: finalUrl, pinned: finalPinned };
       if (finalColor) { item.color = finalColor; }
       if (finalIcon) { item.icon = finalIcon; }
       state.links.push(item);
@@ -1429,7 +1585,7 @@
   function exportData() {
     const payload = {
       app: 'clean-start',
-      version: 4,
+      version: 5,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       bgImage: state.bgImage,
@@ -1550,6 +1706,31 @@
   settingsBtn.addEventListener('click', function () { openDrawer(); });
   drawerClose.addEventListener('click', function () { closeDrawer(); });
   drawerScrim.addEventListener('click', function () { closeDrawer(); });
+
+  dockAll.addEventListener('click', function () { openDockPanel(); });
+  dockPanelClose.addEventListener('click', function () { closeDockPanel(); });
+
+  dockPanel.addEventListener('mousedown', function (e) {
+    if (e.target !== dockPanel) { return; }
+    // 阻止 mousedown 的默认行为，否则浏览器会在归还焦点之后又把焦点丢给 body
+    e.preventDefault();
+    closeDockPanel();
+  });
+
+  // 用户真的动过鼠标 / 键盘后，才允许「搜索框聚焦」触发遮罩（首屏自动聚焦不算）
+  document.addEventListener('pointerdown', armFocusVeil, true);
+  document.addEventListener('keydown', armFocusVeil, true);
+
+  // 搜索框聚焦 → 背景推近并加深遮罩；焦点在 search 内部（引擎按钮）之间移动不算失焦
+  searchForm.addEventListener('focusin', function () {
+    syncFocusVeil();
+  });
+
+  searchForm.addEventListener('focusout', function (e) {
+    if (e.relatedTarget && searchForm.contains(e.relatedTarget)) { return; }
+    // 不同浏览器派发 focusout 与更新 activeElement 的先后不一致，延到下一轮再判定
+    setTimeout(syncFocusVeil, 0);
+  });
 
   themeChoices.addEventListener('change', function (e) {
     const radio = e.target.closest ? e.target.closest('.theme-radio') : null;
@@ -1705,11 +1886,29 @@
   veilRange.addEventListener('input', function () {
     state.settings.veil = clampVeil(veilRange.value);
     veilValue.textContent = state.settings.veil + '%';
-    applyBackground();
+    applyVeil();
     persistSettings();
   });
 
   veilRange.addEventListener('change', persistSettingsNow);
+
+  veilFocusRange.addEventListener('input', function () {
+    state.settings.veilFocus = clampVeilFocus(veilFocusRange.value);
+    veilFocusValue.textContent = state.settings.veilFocus + '%';
+    applyVeil();
+    persistSettings();
+  });
+
+  veilFocusRange.addEventListener('change', persistSettingsNow);
+
+  dockCountRange.addEventListener('input', function () {
+    state.settings.dockCount = clampDockCount(dockCountRange.value);
+    dockCountValue.textContent = String(state.settings.dockCount);
+    renderDock();
+    persistSettings();
+  });
+
+  dockCountRange.addEventListener('change', persistSettingsNow);
 
   clockToggle.addEventListener('change', function () {
     state.settings.showClock = clockToggle.checked;
@@ -1787,7 +1986,7 @@
   dataReset.addEventListener('click', function () {
     confirmAction('将清空当前所有捷径，恢复为默认的几个站点。此操作不可撤销。', function () {
       state.links = DEFAULT_LINKS.map(function (l) {
-        return { id: uid(), name: l.name, url: safeHttpUrl(l.url) };
+        return { id: uid(), name: l.name, url: safeHttpUrl(l.url), pinned: true };
       });
       persistLinks().then(function () {
         renderLinks();
@@ -1813,7 +2012,7 @@
       }
       return;
     }
-    // 数字键 0–9 直达前 10 个捷径（不设开关，默认常开；焦点在输入框内不触发）
+    // 数字键 0–9 直达底栏前 10 个捷径（不设开关，默认常开；焦点在输入框内不触发）
     if (/^[0-9]$/.test(e.key)) {
       if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && layerStack.length === 0 && engineMenu.hidden) {
         const ae = document.activeElement;
@@ -1821,7 +2020,7 @@
         const inField = !!(ae && (ae.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select'));
         if (!inField) {
           const index = e.key === '0' ? 9 : (Number(e.key) - 1);
-          const link = state.links[index];
+          const link = dockLinks()[index];
           const url = link ? safeHttpUrl(link.url) : '';
           if (url) {
             e.preventDefault();
@@ -1841,6 +2040,8 @@
       } else if (top === confirmModal) {
         pendingConfirm = null;
         closeLayer(confirmModal);
+      } else if (top === dockPanel) {
+        closeDockPanel();
       } else if (top === drawer) {
         closeDrawer();
       }
@@ -1885,7 +2086,7 @@
       state.links = clean;
     } else if (!hasLinksKey || !readOk) {
       state.links = DEFAULT_LINKS.map(function (l) {
-        return { id: uid(), name: l.name, url: safeHttpUrl(l.url) };
+        return { id: uid(), name: l.name, url: safeHttpUrl(l.url), pinned: true };
       });
     } else {
       // 数据存在但已损坏：保持空列表，不擅自覆盖
@@ -1905,6 +2106,7 @@
     applyLayout();
     applyMotionPreference();
     syncView();
+    syncFocusVeil();
     buildSwatches();
     syncBgPanels();
     syncClockVisible();

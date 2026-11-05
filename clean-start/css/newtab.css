@@ -159,7 +159,7 @@ body {
 /* 显式声明，防止组件规则里的 display 覆盖 [hidden] */
 .drawer[hidden], .modal[hidden], .engine-menu[hidden], .drawer-scrim[hidden],
 .sub-panel[hidden], .bg-preview[hidden], .toast[hidden], .clock-block[hidden],
-.empty-tip[hidden], .clock[hidden] { display: none !important; }
+.empty-tip[hidden], .clock[hidden], .dock-panel[hidden], .dock-row[hidden] { display: none !important; }
 
 /* ---------------- background layers ---------------- */
 
@@ -170,8 +170,11 @@ body {
   background: var(--bg-default);
   background-size: cover;
   background-position: center;
-  transition: opacity 0.3s var(--ease);
+  transition: opacity 0.3s var(--ease), transform 0.55s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
+
+/* 聚焦遮罩：搜索框聚焦 / 打开「所有捷径」时壁纸轻微推近，遮罩同步加深（值由 JS 写入） */
+[data-focus-veil="on"] .bg-layer { transform: scale(1.035); }
 
 .bg-veil {
   position: fixed;
@@ -179,7 +182,7 @@ body {
   z-index: 1;
   background: var(--veil-color);
   opacity: var(--veil);
-  transition: opacity 0.25s var(--ease);
+  transition: opacity 0.35s var(--ease);
   pointer-events: none;
 }
 
@@ -284,7 +287,8 @@ body {
   align-items: center;
   justify-content: safe center;
   gap: 36px;
-  padding: 64px 24px 72px;
+  /* 底部留出 dock 的高度，避免居中内容与固定 dock 重叠 */
+  padding: 64px 24px 104px;
 }
 
 .clock-block { text-align: center; }
@@ -444,7 +448,61 @@ body {
 
 /* ---------------- shortcuts ---------------- */
 
-.shortcut-block { width: min(880px, 100%); }
+/* 底部 dock：固定贴底、始终一行；多出来的收进「所有捷径」面板 */
+.shortcut-block {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 18px;
+  z-index: 3;
+  width: 100%;
+}
+
+.dock {
+  display: flex;
+  /* safe center：内容放不下时退回左对齐，否则居中溢出的部分无法滚动到 */
+  justify-content: safe center;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dock::-webkit-scrollbar { display: none; }
+
+.dock-row {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dock-all {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-top: 6px;
+  padding: 0;
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.dock-all:hover,
+.dock-all[aria-expanded="true"] {
+  background: var(--surface-hover);
+  border-color: var(--stroke-strong);
+  color: var(--text);
+}
 
 .grid {
   display: grid;
@@ -625,6 +683,72 @@ body {
 [data-layout="compact"] .tile-name { font-size: 11px; }
 [data-layout="compact"] .tile-letter { font-size: 13px; }
 
+/* ---------------- dock 卡片（放在布局规则之后，避免被 [data-layout] 误伤） ---------------- */
+
+/* dock 里的小图标：透明底、无边框、不显示编辑/删除按钮 */
+.tile.tile--dock {
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 56px;
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tile.tile--dock:hover {
+  transform: none;
+  background: transparent;
+  border-color: transparent;
+}
+
+.tile.tile--dock .tile-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--tile-icon-bg);
+  border: 1px solid var(--edge);
+  transition: transform 0.16s var(--ease), background-color 0.16s var(--ease);
+}
+
+.tile.tile--dock:hover .tile-icon,
+.tile.tile--dock:focus-visible .tile-icon {
+  transform: translateY(-2px);
+  background: var(--surface-strong);
+}
+
+.tile.tile--dock .tile-letter { font-size: 17px; }
+
+.tile.tile--dock .tile-name {
+  max-width: 100%;
+  font-size: 11px;
+  text-align: center;
+  color: var(--text-dim);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+/* 浅色下白遮罩已经保证了对比度，再加描边式阴影反而会糊住 11px 的小字 */
+[data-scheme="light"] .tile.tile--dock .tile-name { text-shadow: none; }
+
+.tile.tile--dock .tile-actions { display: none; }
+
+/* dock 的角标贴在图标块左上角；默认半透明可见，让数字键映射能被发现 */
+.tile.tile--dock .tile-index {
+  top: 0;
+  left: 2px;
+  opacity: 0.42;
+}
+
+.tile.tile--dock:hover .tile-index,
+.tile.tile--dock:focus-visible .tile-index { opacity: 1; }
+
+/* 浅色下深色墨迹叠在照片上更吃色，角标略加一点存在感 */
+[data-scheme="light"] .tile.tile--dock .tile-index { opacity: 0.52; }
+
 /* ---------------- 极简模式 ---------------- */
 
 .focus-toggle {
@@ -666,6 +790,54 @@ body {
 }
 
 .fab:hover { transform: rotate(45deg); color: var(--text); background: var(--glass-strong); }
+
+/* ---------------- 全部捷径面板 ---------------- */
+
+/* 层级：stage 2 < 面板 34 < 设置遮罩 35 < 设置抽屉 40 < 弹窗 50 < toast 60 */
+.dock-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.38);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  backdrop-filter: blur(18px) saturate(1.1);
+  opacity: 0;
+  transition: opacity 0.22s var(--ease);
+}
+
+.dock-panel.open { opacity: 1; }
+
+.dock-panel-card {
+  width: min(720px, 100%);
+  max-height: min(76vh, 640px);
+  overflow: auto;
+  padding: 22px 24px 26px;
+  border-radius: 22px;
+  background: var(--glass-solid);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-lg);
+  transform: translateY(10px) scale(0.99);
+  transition: transform 0.24s var(--ease);
+}
+
+.dock-panel.open .dock-panel-card { transform: none; }
+
+.dock-panel-card::-webkit-scrollbar { width: 8px; }
+.dock-panel-card::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
+
+.dock-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.dock-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
 
 /* ---------------- drawer / scrim ---------------- */
 
@@ -1069,7 +1241,8 @@ body {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 30px;
+  /* 抬到底部 dock 上方，避免遮住图标 */
+  bottom: 96px;
   z-index: 60;
   padding: 9px 18px;
   border-radius: 20px;
@@ -1096,13 +1269,27 @@ body {
 
 /* 320px 级小屏 */
 @media (max-width: 360px) {
-  .stage { gap: 22px; padding: 40px 12px 60px; }
+  .stage { gap: 22px; padding: 40px 12px 96px; }
   .clock-time { font-size: 40px; }
   .search { height: 50px; padding-left: 14px; }
   .engine-menu { top: 58px; }
   [data-layout="grid"] .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
   .tile { height: 78px; }
   .tile-icon { width: 27px; height: 27px; }
+  /* dock 收窄，必要时横向滚动而不是挤出视口 */
+  .dock { gap: 6px; padding: 0 8px; }
+  .dock-row { gap: 6px; }
+  .tile.tile--dock { width: 44px; height: auto; }
+  .tile.tile--dock .tile-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .tile.tile--dock .tile-letter { font-size: 14px; }
+  .tile.tile--dock .tile-name { font-size: 10px; }
+  .dock-all { width: 38px; height: 38px; margin-top: 4px; border-radius: 11px; }
+  /* 窄屏把设置按钮抬到 dock 上方，避免压住最右侧的图标 */
+  .fab { right: 12px; bottom: 92px; }
+  .toast { bottom: 88px; }
+  .dock-panel { padding: 12px; }
+  .dock-panel-card { border-radius: 16px; padding: 16px 14px 18px; }
+  #panel-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
   .theme-grid { gap: 6px; }
   .theme-preview { height: 34px; }
   .drawer { width: 100vw; }
@@ -1112,7 +1299,7 @@ body {
 
 /* 手机 / 窄平板 */
 @media (min-width: 361px) and (max-width: 767px) {
-  .stage { gap: 26px; padding: 48px 16px 64px; }
+  .stage { gap: 26px; padding: 48px 16px 104px; }
   [data-layout="grid"] .grid { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 10px; }
   .tile { height: 82px; }
   .engine-btn span { display: none; }
@@ -1129,13 +1316,11 @@ body {
 @media (min-width: 1024px) {
   .stage { gap: 44px; padding-top: 76px; }
   .search-block { width: min(660px, 100%); }
-  .shortcut-block { width: min(940px, 100%); }
 }
 
 @media (min-width: 1440px) {
   .stage { gap: 50px; }
   .search-block { width: min(700px, 100%); }
-  .shortcut-block { width: min(1020px, 100%); }
   [data-layout="grid"] .grid { gap: 18px; }
 }
 
