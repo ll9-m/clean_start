@@ -235,7 +235,6 @@
   const engineBtn = $('engine-btn');
   const engineName = $('engine-name');
   const engineMenu = $('engine-menu');
-  const engineTabs = $('engine-tabs');
   const calcResult = $('calc-result');
   const calcCopy = $('calc-copy');
   const grid = $('grid');
@@ -983,28 +982,6 @@
     }
   }
 
-  function renderEngineTabs() {
-    if (!engineTabs) { return; }
-    engineTabs.innerHTML = '';
-    engineList().forEach(function (eng) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'engine-tab';
-      const active = eng.id === state.settings.engine;
-      if (active) { btn.classList.add('active'); }
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      btn.textContent = eng.name;
-      btn.addEventListener('click', function () {
-        state.settings.engine = eng.id;
-        persistSettings();
-        renderEngineUI(); // 末尾会重建标签栏，三处选中态一起同步
-        searchInput.focus();
-      });
-      engineTabs.appendChild(btn);
-    });
-    scheduleLensAlign();
-  }
-
   function renderEngineUI() {
     engineName.textContent = currentEngine().name;
 
@@ -1043,7 +1020,6 @@
     });
 
     engineCustom.value = state.settings.customEngine || '';
-    renderEngineTabs();
   }
 
   function doSearch(raw) {

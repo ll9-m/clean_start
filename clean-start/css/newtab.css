@@ -418,39 +418,6 @@ body {
   background: var(--accent);
 }
 
-/* 引擎标签栏：低调、小字号；平时略降透明度，hover/focus 时清晰 */
-.engine-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-  margin-top: 10px;
-}
-
-.engine-tab {
-  padding: 4px 11px;
-  border: 1px solid transparent;
-  border-radius: 13px;
-  background: transparent;
-  color: var(--text-faint);
-  font-family: var(--font);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-  opacity: 0.72;
-  transition: color 0.16s var(--ease), background-color 0.16s var(--ease), border-color 0.16s var(--ease), opacity 0.16s var(--ease);
-}
-
-.engine-tab:hover { opacity: 1; background: var(--surface); color: var(--text); }
-.engine-tab:focus-visible { opacity: 1; color: var(--text); }
-
-.engine-tab.active {
-  opacity: 1;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-}
-
 /* 算式结果条：不加 .glass，避免 alignLens 逐块计算 */
 .calc-result {
   display: flex;
