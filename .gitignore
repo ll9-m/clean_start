@@ -1,0 +1,8 @@
+# WorkBuddy 内部临时产物：测试脚本副本、探针截图、旧版备份、壁纸样本
+.workbuddy/tmp/
+
+# 系统与编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
