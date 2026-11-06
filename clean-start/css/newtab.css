@@ -133,7 +133,10 @@ body {
   font-family: var(--font);
   color: var(--text);
   background: #0b100e;
-  overflow-x: hidden;
+  /* 新标签页不该有文档级滚动。只写 overflow-x:hidden 时 overflow-y 会被算成 auto，
+     时钟放大或位置偏移后内容略高于视口，滚轮就会把时钟和搜索框整体推走（底栏是 fixed 反而不动）。
+     抽屉与「所有捷径」面板是 fixed 元素、内部各自 overflow:auto，不受这里影响。 */
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.28s var(--ease), color 0.28s var(--ease);
 }
