@@ -27,6 +27,10 @@
     veilFocus: 55,
     spotSize: 520,
     spotColor: '#ffffff',
+    clockScale: 1,
+    stageShift: 0,
+    clockColor: '',
+    dockIcon: 40,
     showClock: true,
     theme: 'system',
     layout: 'grid',
@@ -188,6 +192,34 @@
     return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255);
   }
 
+  // 时钟字号倍率：0.8–2.2，按 0.1 对齐
+  function clampClockScale(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.clockScale; }
+    return Math.max(0.8, Math.min(2.2, Math.round(n * 10) / 10));
+  }
+
+  // 时钟+搜索整体位移：-200–200，按 10 对齐
+  function clampStageShift(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.stageShift; }
+    return Math.max(-200, Math.min(200, Math.round(n / 10) * 10));
+  }
+
+  // 空串 = 跟随主题；其余必须是非空合法 hex，否则回退空串
+  function safeOptionalHex(value) {
+    const str = String(value === undefined || value === null ? '' : value).trim().toLowerCase();
+    if (!str) { return ''; }
+    return /^#[0-9a-f]{6}$/.test(str) ? str : '';
+  }
+
+  // 底部图标边长：32–64，按 2 对齐
+  function clampDockIcon(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.dockIcon; }
+    return Math.max(32, Math.min(64, Math.round(n / 2) * 2));
+  }
+
   function sanitizeSettings(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validIds = ENGINES.map(function (e) { return e.id; }).concat('custom');
@@ -203,6 +235,10 @@
       veilFocus: clampVeilFocus(src.veilFocus === undefined ? DEFAULT_SETTINGS.veilFocus : src.veilFocus),
       spotSize: clampSpotSize(src.spotSize === undefined ? DEFAULT_SETTINGS.spotSize : src.spotSize),
       spotColor: safeHexColor(src.spotColor, DEFAULT_SETTINGS.spotColor),
+      clockScale: clampClockScale(src.clockScale === undefined ? DEFAULT_SETTINGS.clockScale : src.clockScale),
+      stageShift: clampStageShift(src.stageShift === undefined ? DEFAULT_SETTINGS.stageShift : src.stageShift),
+      clockColor: safeOptionalHex(src.clockColor),
+      dockIcon: clampDockIcon(src.dockIcon === undefined ? DEFAULT_SETTINGS.dockIcon : src.dockIcon),
       showClock: src.showClock === undefined ? true : !!src.showClock,
       theme: THEMES.indexOf(src.theme) >= 0 ? src.theme : DEFAULT_SETTINGS.theme,
       layout: LAYOUTS.indexOf(src.layout) >= 0 ? src.layout : DEFAULT_SETTINGS.layout,
@@ -328,6 +364,14 @@
   const spotSizeRange = $('spot-size-range');
   const spotSizeValue = $('spot-size-value');
   const spotColor = $('spot-color');
+  const clockScaleRange = $('clock-scale-range');
+  const clockScaleValue = $('clock-scale-value');
+  const stageShiftRange = $('stage-shift-range');
+  const stageShiftValue = $('stage-shift-value');
+  const clockColor = $('clock-color');
+  const clockColorReset = $('clock-color-reset');
+  const dockIconRange = $('dock-icon-range');
+  const dockIconValue = $('dock-icon-value');
   const dockCountRange = $('dock-count-range');
   const dockCountValue = $('dock-count-value');
   const clockToggle = $('clock-toggle');
@@ -724,6 +768,8 @@
     if (dockCountRange) { dockCountRange.value = String(state.settings.dockCount); }
     if (dockCountValue) { dockCountValue.textContent = String(state.settings.dockCount); }
     syncSpotlightPanel();
+    syncClockPanel();
+    syncDockIconPanel();
     syncMotionPanel();
     syncLayoutPanel();
   }
@@ -732,6 +778,21 @@
     if (spotSizeRange) { spotSizeRange.value = String(state.settings.spotSize); }
     if (spotSizeValue) { spotSizeValue.textContent = state.settings.spotSize + 'px'; }
     if (spotColor) { spotColor.value = state.settings.spotColor; }
+  }
+
+  function syncClockPanel() {
+    const s = state.settings;
+    if (clockScaleRange) { clockScaleRange.value = String(s.clockScale); }
+    if (clockScaleValue) { clockScaleValue.textContent = Math.round(s.clockScale * 100) + '%'; }
+    if (stageShiftRange) { stageShiftRange.value = String(s.stageShift); }
+    if (stageShiftValue) { stageShiftValue.textContent = s.stageShift + 'px'; }
+    if (clockColor) { clockColor.value = s.clockColor || '#ffffff'; }
+    if (clockColorReset) { clockColorReset.disabled = !s.clockColor; }
+  }
+
+  function syncDockIconPanel() {
+    if (dockIconRange) { dockIconRange.value = String(state.settings.dockIcon); }
+    if (dockIconValue) { dockIconValue.textContent = state.settings.dockIcon + 'px'; }
   }
 
   /* ---------------- 液态玻璃：壁纸主色 + 统一光源 ---------------- */
@@ -837,6 +898,24 @@
     const s = state.settings;
     root.style.setProperty('--spot-size', clampSpotSize(s.spotSize) + 'px');
     root.style.setProperty('--spot-rgb', hexToRgbTriplet(s.spotColor));
+  }
+
+  // 时钟字号倍率 + 整体位移 + 自定义颜色
+  function applyClock() {
+    const s = state.settings;
+    root.style.setProperty('--clock-scale', String(clampClockScale(s.clockScale)));
+    root.style.setProperty('--stage-shift', clampStageShift(s.stageShift) + 'px');
+    const tint = !!s.clockColor;
+    root.dataset.clockTint = tint ? 'on' : 'off';
+    if (tint) { root.style.setProperty('--clock-color', s.clockColor); }
+    else { root.style.removeProperty('--clock-color'); }
+    // stage 位移会带着搜索框这块玻璃移动，折射副本必须重算
+    scheduleLensAlign();
+  }
+
+  // 底部快捷图标边长；dock 图标不是 .glass，不需要重算折射
+  function applyDockIcon() {
+    root.style.setProperty('--dock-icon', clampDockIcon(state.settings.dockIcon) + 'px');
   }
 
   window.addEventListener('pointermove', function (e) {
@@ -1629,7 +1708,7 @@
   function exportData() {
     const payload = {
       app: 'clean-start',
-      version: 6,
+      version: 7,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       bgImage: state.bgImage,
@@ -1684,6 +1763,8 @@
         applyBackground();
         applyLayout();
         applySpotlight();
+        applyClock();
+        applyDockIcon();
         applyMotionPreference();
         syncView();
         syncBgPanels();
@@ -1978,6 +2059,49 @@
 
   spotColor.addEventListener('change', persistSettingsNow);
 
+  clockScaleRange.addEventListener('input', function () {
+    state.settings.clockScale = clampClockScale(clockScaleRange.value);
+    clockScaleValue.textContent = Math.round(state.settings.clockScale * 100) + '%';
+    applyClock();
+    persistSettings();
+  });
+
+  clockScaleRange.addEventListener('change', persistSettingsNow);
+
+  stageShiftRange.addEventListener('input', function () {
+    state.settings.stageShift = clampStageShift(stageShiftRange.value);
+    stageShiftValue.textContent = state.settings.stageShift + 'px';
+    applyClock();
+    persistSettings();
+  });
+
+  stageShiftRange.addEventListener('change', persistSettingsNow);
+
+  clockColor.addEventListener('input', function () {
+    state.settings.clockColor = safeOptionalHex(clockColor.value);
+    if (clockColorReset) { clockColorReset.disabled = !state.settings.clockColor; }
+    applyClock();
+    persistSettings();
+  });
+
+  clockColor.addEventListener('change', persistSettingsNow);
+
+  clockColorReset.addEventListener('click', function () {
+    state.settings.clockColor = '';
+    clockColorReset.disabled = true;
+    applyClock();
+    persistSettingsNow();
+  });
+
+  dockIconRange.addEventListener('input', function () {
+    state.settings.dockIcon = clampDockIcon(dockIconRange.value);
+    dockIconValue.textContent = state.settings.dockIcon + 'px';
+    applyDockIcon();
+    persistSettings();
+  });
+
+  dockIconRange.addEventListener('change', persistSettingsNow);
+
   clockToggle.addEventListener('change', function () {
     state.settings.showClock = clockToggle.checked;
     persistSettings();
@@ -2173,6 +2297,8 @@
     applyBackground();
     applyLayout();
     applySpotlight();
+    applyClock();
+    applyDockIcon();
     applyMotionPreference();
     syncView();
     syncFocusVeil();

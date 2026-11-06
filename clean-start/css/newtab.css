@@ -290,16 +290,19 @@ body {
   gap: 36px;
   /* 底部留出 dock 的高度，避免居中内容与固定 dock 重叠 */
   padding: 64px 24px 104px;
+  /* 整体上下偏移（设置里的「位置」），只移动时钟与搜索，底部 dock 是 fixed 不受影响 */
+  transform: translateY(var(--stage-shift, 0px));
 }
 
 .clock-block { text-align: center; }
 
 .clock-time {
-  font-size: clamp(42px, 6.6vw, 68px);
+  font-size: calc(clamp(42px, 6.6vw, 68px) * var(--clock-scale, 1));
   font-weight: 200;
   letter-spacing: -1.5px;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
+  color: var(--text);
   text-shadow: 0 2px 24px rgba(0, 0, 0, 0.28);
 }
 
@@ -307,10 +310,15 @@ body {
 
 .clock-date {
   margin-top: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--clock-scale, 1));
   color: var(--text-dim);
   letter-spacing: 0.6px;
 }
+
+/* 自定义时钟颜色：用属性开关，而不是 var(--clock-color, var(--text))——
+   变量被设成空串时属于「已定义但无效」，fallback 不会生效，颜色会退回继承值 */
+[data-clock-tint="on"] .clock-time,
+[data-clock-tint="on"] .clock-date { color: var(--clock-color); }
 
 /* ---------------- search ---------------- */
 
@@ -698,7 +706,7 @@ body {
   flex-direction: column;
   justify-content: flex-start;
   gap: 6px;
-  width: 56px;
+  width: calc(var(--dock-icon, 40px) + 16px);
   height: auto;
   padding: 0;
   border: none;
@@ -714,9 +722,9 @@ body {
 }
 
 .tile.tile--dock .tile-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: var(--dock-icon, 40px);
+  height: var(--dock-icon, 40px);
+  border-radius: calc(var(--dock-icon, 40px) * 0.3);
   background: var(--tile-icon-bg);
   border: 1px solid var(--edge);
   transition: transform 0.16s var(--ease), background-color 0.16s var(--ease);
@@ -728,7 +736,7 @@ body {
   background: var(--surface-strong);
 }
 
-.tile.tile--dock .tile-letter { font-size: 17px; }
+.tile.tile--dock .tile-letter { font-size: calc(var(--dock-icon, 40px) * 0.42); }
 
 .tile.tile--dock .tile-name {
   max-width: 100%;
@@ -1322,7 +1330,7 @@ body {
 /* 320px 级小屏 */
 @media (max-width: 360px) {
   .stage { gap: 22px; padding: 40px 12px 96px; }
-  .clock-time { font-size: 40px; }
+  .clock-time { font-size: calc(40px * var(--clock-scale, 1)); }
   .search { height: 50px; padding-left: 14px; }
   .engine-menu { top: 58px; }
   [data-layout="grid"] .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
@@ -1331,9 +1339,7 @@ body {
   /* dock 收窄，必要时横向滚动而不是挤出视口 */
   .dock { gap: 6px; padding: 0 8px; }
   .dock-row { gap: 6px; }
-  .tile.tile--dock { width: 44px; height: auto; }
-  .tile.tile--dock .tile-icon { width: 34px; height: 34px; border-radius: 10px; }
-  .tile.tile--dock .tile-letter { font-size: 14px; }
+  /* dock 图标尺寸统一由 --dock-icon 决定（设置可调），窄屏只收名称字号与间距 */
   .tile.tile--dock .tile-name { font-size: 10px; }
   .dock-all { width: 38px; height: 38px; margin-top: 4px; border-radius: 11px; }
   /* 窄屏把设置按钮抬到 dock 上方，避免压住最右侧的图标 */
