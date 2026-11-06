@@ -186,7 +186,8 @@ body {
   pointer-events: none;
 }
 
-/* 全局统一光源：一层固定的柔和光斑，随指针移动 */
+/* 全局统一光源：一层固定的柔和光斑，随指针移动。
+   范围与颜色由 --spot-size / --spot-rgb 控制（设置面板可调），screen 混合只会提亮。 */
 .light-layer {
   position: fixed;
   inset: 0;
@@ -195,8 +196,8 @@ body {
   opacity: 0;
   mix-blend-mode: screen;
   background:
-    radial-gradient(520px circle at var(--light-x) var(--light-y), rgba(255, 255, 255, 0.20), transparent 68%),
-    radial-gradient(760px circle at var(--light-x) var(--light-y), rgba(var(--glass-tint), 0.12), transparent 74%);
+    radial-gradient(var(--spot-size, 520px) circle at var(--light-x) var(--light-y), rgba(var(--spot-rgb, 255, 255, 255), 0.20), transparent 68%),
+    radial-gradient(calc(var(--spot-size, 520px) * 1.46) circle at var(--light-x) var(--light-y), rgba(var(--spot-rgb, 255, 255, 255), 0.10), transparent 74%);
   transition: opacity 0.35s var(--ease);
 }
 
@@ -894,6 +895,51 @@ body {
 
 .drawer-body::-webkit-scrollbar { width: 8px; }
 .drawer-body::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
+
+/* ---------------- 设置分组（原生 details，零 JS 折叠） ---------------- */
+
+.group { border-bottom: 1px solid var(--stroke); }
+.group:first-of-type { border-top: 1px solid var(--stroke); }
+
+.group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+  transition: color 0.16s var(--ease);
+}
+
+/* 去掉默认的三角/圆点标记 */
+.group > summary::-webkit-details-marker { display: none; }
+.group > summary::marker { content: ""; }
+
+/* 箭头：两条边框旋转 45deg，展开后翻转 */
+.group > summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.2s var(--ease);
+  opacity: 0.62;
+}
+
+.group[open] > summary::after { transform: rotate(225deg); }
+.group > summary:hover { color: var(--accent); }
+.group > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+
+/* 组内 section：分隔线交给 .group，间距收紧一档 */
+.group .field { padding: 4px 0 16px; border-bottom: none; }
+.group .field-label { margin: 0 0 9px; font-size: 11.5px; color: var(--text-faint); letter-spacing: 0.4px; }
 
 .field { padding: 18px 0; border-bottom: 1px solid var(--divider); }
 .field:last-child { border-bottom: none; }

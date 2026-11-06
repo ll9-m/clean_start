@@ -25,6 +25,8 @@
     bgColor: '#1b2621',
     veil: 25,
     veilFocus: 55,
+    spotSize: 520,
+    spotColor: '#ffffff',
     showClock: true,
     theme: 'system',
     layout: 'grid',
@@ -167,6 +169,25 @@
     return Math.max(4, Math.min(20, Math.round(n)));
   }
 
+  // 聚光灯范围：240–1200，按 20 对齐
+  function clampSpotSize(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.spotSize; }
+    return Math.max(240, Math.min(1200, Math.round(n / 20) * 20));
+  }
+
+  function safeHexColor(value, fallback) {
+    const str = String(value || '').trim().toLowerCase();
+    return /^#[0-9a-f]{6}$/.test(str) ? str : fallback;
+  }
+
+  function hexToRgbTriplet(hex) {
+    const m = /^#([0-9a-f]{6})$/.exec(safeHexColor(hex, DEFAULT_SETTINGS.spotColor));
+    if (!m) { return '255, 255, 255'; }
+    const n = parseInt(m[1], 16);
+    return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255);
+  }
+
   function sanitizeSettings(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validIds = ENGINES.map(function (e) { return e.id; }).concat('custom');
@@ -180,6 +201,8 @@
       bgColor: /^#[0-9a-f]{6}$/i.test(String(src.bgColor || '')) ? src.bgColor : DEFAULT_SETTINGS.bgColor,
       veil: clampVeil(src.veil === undefined ? DEFAULT_SETTINGS.veil : src.veil),
       veilFocus: clampVeilFocus(src.veilFocus === undefined ? DEFAULT_SETTINGS.veilFocus : src.veilFocus),
+      spotSize: clampSpotSize(src.spotSize === undefined ? DEFAULT_SETTINGS.spotSize : src.spotSize),
+      spotColor: safeHexColor(src.spotColor, DEFAULT_SETTINGS.spotColor),
       showClock: src.showClock === undefined ? true : !!src.showClock,
       theme: THEMES.indexOf(src.theme) >= 0 ? src.theme : DEFAULT_SETTINGS.theme,
       layout: LAYOUTS.indexOf(src.layout) >= 0 ? src.layout : DEFAULT_SETTINGS.layout,
@@ -275,6 +298,7 @@
   const settingsBtn = $('settings-btn');
   const drawer = $('drawer');
   const drawerBody = drawer.querySelector('.drawer-body');
+  const drawerGroups = drawerBody.querySelectorAll('details.group');
   const drawerScrim = $('drawer-scrim');
   const drawerClose = $('drawer-close');
   const themeChoices = $('theme-choices');
@@ -301,6 +325,9 @@
   const veilFocusRow = $('veil-focus-row');
   const veilFocusRange = $('veil-focus-range');
   const veilFocusValue = $('veil-focus-value');
+  const spotSizeRange = $('spot-size-range');
+  const spotSizeValue = $('spot-size-value');
+  const spotColor = $('spot-color');
   const dockCountRange = $('dock-count-range');
   const dockCountValue = $('dock-count-value');
   const clockToggle = $('clock-toggle');
@@ -536,7 +563,10 @@
 
   function focusableIn(el) {
     return Array.prototype.filter.call(el.querySelectorAll(FOCUSABLE), function (node) {
-      return !node.hidden && !node.closest('[hidden]') && node.getAttribute('aria-hidden') !== 'true';
+      return !node.hidden
+        && !node.closest('[hidden]')
+        && !node.closest('details:not([open])')
+        && node.getAttribute('aria-hidden') !== 'true';
     });
   }
 
@@ -693,8 +723,15 @@
     if (focusToggle) { focusToggle.checked = !!state.settings.focusMode; }
     if (dockCountRange) { dockCountRange.value = String(state.settings.dockCount); }
     if (dockCountValue) { dockCountValue.textContent = String(state.settings.dockCount); }
+    syncSpotlightPanel();
     syncMotionPanel();
     syncLayoutPanel();
+  }
+
+  function syncSpotlightPanel() {
+    if (spotSizeRange) { spotSizeRange.value = String(state.settings.spotSize); }
+    if (spotSizeValue) { spotSizeValue.textContent = state.settings.spotSize + 'px'; }
+    if (spotColor) { spotColor.value = state.settings.spotColor; }
   }
 
   /* ---------------- 液态玻璃：壁纸主色 + 统一光源 ---------------- */
@@ -793,6 +830,13 @@
     lightFrame = null;
     root.style.setProperty('--light-x', Math.round(pointerX) + 'px');
     root.style.setProperty('--light-y', Math.round(pointerY) + 'px');
+  }
+
+  // 聚光灯的范围与颜色写进 CSS 变量，.light-layer 的两层 radial-gradient 都读它们
+  function applySpotlight() {
+    const s = state.settings;
+    root.style.setProperty('--spot-size', clampSpotSize(s.spotSize) + 'px');
+    root.style.setProperty('--spot-rgb', hexToRgbTriplet(s.spotColor));
   }
 
   window.addEventListener('pointermove', function (e) {
@@ -1585,7 +1629,7 @@
   function exportData() {
     const payload = {
       app: 'clean-start',
-      version: 5,
+      version: 6,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       bgImage: state.bgImage,
@@ -1639,6 +1683,7 @@
       Promise.all([persistSettingsNow(), persistLinks(), persistBgImage(state.bgImage)]).then(function () {
         applyBackground();
         applyLayout();
+        applySpotlight();
         applyMotionPreference();
         syncView();
         syncBgPanels();
@@ -1706,6 +1751,11 @@
   settingsBtn.addEventListener('click', function () { openDrawer(); });
   drawerClose.addEventListener('click', function () { closeDrawer(); });
   drawerScrim.addEventListener('click', function () { closeDrawer(); });
+
+  // 折叠组的展开/收起会改变组内玻璃元素的位置，折射副本要重算；toggle 不冒泡，逐个绑
+  Array.prototype.forEach.call(drawerGroups, function (group) {
+    group.addEventListener('toggle', scheduleLensAlign);
+  });
 
   dockAll.addEventListener('click', function () { openDockPanel(); });
   dockPanelClose.addEventListener('click', function () { closeDockPanel(); });
@@ -1910,6 +1960,24 @@
 
   dockCountRange.addEventListener('change', persistSettingsNow);
 
+  spotSizeRange.addEventListener('input', function () {
+    state.settings.spotSize = clampSpotSize(spotSizeRange.value);
+    spotSizeValue.textContent = state.settings.spotSize + 'px';
+    applySpotlight();
+    persistSettings();
+  });
+
+  spotSizeRange.addEventListener('change', persistSettingsNow);
+
+  // type=color 拖动取色时 input 会高频触发，写盘交给 persistSettings 的 debounce
+  spotColor.addEventListener('input', function () {
+    state.settings.spotColor = safeHexColor(spotColor.value, DEFAULT_SETTINGS.spotColor);
+    applySpotlight();
+    persistSettings();
+  });
+
+  spotColor.addEventListener('change', persistSettingsNow);
+
   clockToggle.addEventListener('change', function () {
     state.settings.showClock = clockToggle.checked;
     persistSettings();
@@ -2104,6 +2172,7 @@
 
     applyBackground();
     applyLayout();
+    applySpotlight();
     applyMotionPreference();
     syncView();
     syncFocusVeil();
