@@ -6,3 +6,6 @@
 Thumbs.db
 desktop.ini
 *.log
+
+# 用户导出的备份（含本机壁纸 base64，属于个人数据，不入库）
+clean-start-backup-*.json
