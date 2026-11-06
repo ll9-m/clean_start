@@ -890,7 +890,19 @@ body {
 
 /* 液态玻璃下抽屉默认只有 0.70 不透明，背后的柔光会透上来；展开分组、鼠标移到面板上时整块发亮，
    分组标题的对比度随之下降。这里单独加实，不影响下拉菜单等其它浮层。 */
-[data-theme="liquid"] .drawer { background: rgba(16, 22, 20, 0.95); }
+[data-theme="liquid"] .drawer {
+  background: #0b0f0d;
+}
+
+/* 抽屉自带 .glass--refract，其 ::before 是 55% 透明的壁纸折射副本，会整片压亮面板、白字发灰。
+   这里把折射副本压到 14%，只留一点玻璃质感，深色底才压得住。 */
+[data-theme="liquid"] .drawer::before {
+  opacity: 0.14;
+  filter: blur(3px) saturate(1.2);
+}
+
+/* 兜底：万一仍有一点点透光，白字靠阴影也压得住 */
+[data-theme="liquid"] .drawer .group > summary { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); }
 
 .drawer.open { transform: translateX(0); }
 
