@@ -353,13 +353,19 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
+  padding: 0;
   border: none;
   outline: none;
   background: transparent;
   color: var(--text);
   font-family: var(--font);
   font-size: 16px;
+  /* 光标只在真正聚焦时才有颜色：失焦后由样式直接置为透明，
+     避免部分 Chromium 在 backdrop-filter 合成层上把光标像素留在原地 */
+  caret-color: transparent;
 }
+
+.search-input:focus { caret-color: var(--text); }
 
 .search-input::placeholder { color: var(--text-faint); }
 
