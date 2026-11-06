@@ -201,6 +201,9 @@ body {
   transition: opacity 0.35s var(--ease);
 }
 
+/* 关掉聚光灯时直接不渲染这一层，省掉合成与 pointermove 的开销 */
+[data-spot="off"] .light-layer { display: none; }
+
 [data-theme="liquid"] .light-layer { opacity: 0.85; }
 
 /* ---------------- glass material ---------------- */
@@ -292,6 +295,8 @@ body {
   padding: 64px 24px 104px;
   /* 整体上下偏移（设置里的「位置」），只移动时钟与搜索，底部 dock 是 fixed 不受影响 */
   transform: translateY(var(--stage-shift, 0px));
+  /* 点到时钟/日期这类静态文本时不该冒出文本光标；搜索框有 :focus 规则单独覆盖 */
+  caret-color: transparent;
 }
 
 .clock-block { text-align: center; }
@@ -882,6 +887,10 @@ body {
   transform: translateX(102%);
   transition: transform 0.28s var(--ease);
 }
+
+/* 液态玻璃下抽屉默认只有 0.70 不透明，背后的柔光会透上来；展开分组、鼠标移到面板上时整块发亮，
+   分组标题的对比度随之下降。这里单独加实，不影响下拉菜单等其它浮层。 */
+[data-theme="liquid"] .drawer { background: rgba(16, 22, 20, 0.95); }
 
 .drawer.open { transform: translateX(0); }
 

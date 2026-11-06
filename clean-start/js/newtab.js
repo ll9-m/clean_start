@@ -27,6 +27,7 @@
     veilFocus: 55,
     spotSize: 520,
     spotColor: '#ffffff',
+    spotOn: true,
     clockScale: 1,
     stageShift: 0,
     clockColor: '',
@@ -235,6 +236,7 @@
       veilFocus: clampVeilFocus(src.veilFocus === undefined ? DEFAULT_SETTINGS.veilFocus : src.veilFocus),
       spotSize: clampSpotSize(src.spotSize === undefined ? DEFAULT_SETTINGS.spotSize : src.spotSize),
       spotColor: safeHexColor(src.spotColor, DEFAULT_SETTINGS.spotColor),
+      spotOn: src.spotOn === undefined ? true : !!src.spotOn,
       clockScale: clampClockScale(src.clockScale === undefined ? DEFAULT_SETTINGS.clockScale : src.clockScale),
       stageShift: clampStageShift(src.stageShift === undefined ? DEFAULT_SETTINGS.stageShift : src.stageShift),
       clockColor: safeOptionalHex(src.clockColor),
@@ -364,6 +366,7 @@
   const spotSizeRange = $('spot-size-range');
   const spotSizeValue = $('spot-size-value');
   const spotColor = $('spot-color');
+  const spotToggle = $('spot-toggle');
   const clockScaleRange = $('clock-scale-range');
   const clockScaleValue = $('clock-scale-value');
   const stageShiftRange = $('stage-shift-range');
@@ -775,9 +778,16 @@
   }
 
   function syncSpotlightPanel() {
-    if (spotSizeRange) { spotSizeRange.value = String(state.settings.spotSize); }
+    if (spotToggle) { spotToggle.checked = !!state.settings.spotOn; }
+    if (spotSizeRange) {
+      spotSizeRange.value = String(state.settings.spotSize);
+      spotSizeRange.disabled = !state.settings.spotOn;
+    }
     if (spotSizeValue) { spotSizeValue.textContent = state.settings.spotSize + 'px'; }
-    if (spotColor) { spotColor.value = state.settings.spotColor; }
+    if (spotColor) {
+      spotColor.value = state.settings.spotColor;
+      spotColor.disabled = !state.settings.spotOn;
+    }
   }
 
   function syncClockPanel() {
@@ -898,6 +908,10 @@
     const s = state.settings;
     root.style.setProperty('--spot-size', clampSpotSize(s.spotSize) + 'px');
     root.style.setProperty('--spot-rgb', hexToRgbTriplet(s.spotColor));
+    root.dataset.spot = s.spotOn ? 'on' : 'off';
+    const off = !s.spotOn;
+    if (spotSizeRange) { spotSizeRange.disabled = off; }
+    if (spotColor) { spotColor.disabled = off; }
   }
 
   // 时钟字号倍率 + 整体位移 + 自定义颜色
@@ -919,7 +933,7 @@
   }
 
   window.addEventListener('pointermove', function (e) {
-    if (state.settings.theme !== 'liquid' || prefersReducedMotion()) { return; }
+    if (state.settings.theme !== 'liquid' || !state.settings.spotOn || prefersReducedMotion()) { return; }
     pointerX = e.clientX;
     pointerY = e.clientY;
     if (lightFrame === null) { lightFrame = requestAnimationFrame(paintLight); }
@@ -1708,7 +1722,7 @@
   function exportData() {
     const payload = {
       app: 'clean-start',
-      version: 7,
+      version: 8,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       bgImage: state.bgImage,
@@ -2051,6 +2065,12 @@
   spotSizeRange.addEventListener('change', persistSettingsNow);
 
   // type=color 拖动取色时 input 会高频触发，写盘交给 persistSettings 的 debounce
+  spotToggle.addEventListener('change', function () {
+    state.settings.spotOn = spotToggle.checked;
+    applySpotlight();
+    persistSettingsNow();
+  });
+
   spotColor.addEventListener('input', function () {
     state.settings.spotColor = safeHexColor(spotColor.value, DEFAULT_SETTINGS.spotColor);
     applySpotlight();
