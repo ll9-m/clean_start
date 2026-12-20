@@ -37,7 +37,9 @@
     layout: 'grid',
     dockCount: 9,
     focusMode: false,
-    reduceMotion: false
+    reduceMotion: false,
+    bgPlay: false,
+    bgRotate: 30
   };
 
   const SWATCHES = [
@@ -53,10 +55,13 @@
   const KEY_SETTINGS = 'cs_settings';
   const KEY_LINKS = 'cs_links';
   const KEY_BG = 'cs_bg_image';
+  const KEY_BG_SLIDES = 'cs_bg_slides';
 
   const MAX_LINKS = 200;
-  // 上传 20MB 图片转成 base64 后约 27MB，导入上限必须能容纳自己导出的备份
-  const MAX_IMPORT_BYTES = 30 * 1024 * 1024;
+  // 本机多图轮播：最多 12 张，单张压缩后 base64 上限 4MB；导入上限须容纳自己导出的备份
+  const MAX_SLIDES = 12;
+  const MAX_SLID_DATAURL = 4 * 1024 * 1024;
+  const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
   const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const DANGEROUS_SCHEME = /^(javascript|data|vbscript|file|blob|chrome|about)\s*:/i;
   const SAFE_DATA_IMAGE = /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i;
@@ -224,6 +229,13 @@
     return Math.max(32, Math.min(64, Math.round(n / 2) * 2));
   }
 
+  // 轮播间隔：5–300 秒，按 5 秒对齐
+  function clampRotate(value) {
+    const n = Number(value);
+    if (!isFinite(n)) { return DEFAULT_SETTINGS.bgRotate; }
+    return Math.max(5, Math.min(300, Math.round(n / 5) * 5));
+  }
+
   function sanitizeSettings(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validIds = ENGINES.map(function (e) { return e.id; }).concat('custom');
@@ -249,8 +261,27 @@
       layout: LAYOUTS.indexOf(src.layout) >= 0 ? src.layout : DEFAULT_SETTINGS.layout,
       dockCount: clampDockCount(src.dockCount === undefined ? DEFAULT_SETTINGS.dockCount : src.dockCount),
       focusMode: src.focusMode === undefined ? false : !!src.focusMode,
-      reduceMotion: src.reduceMotion === undefined ? false : !!src.reduceMotion
+      reduceMotion: src.reduceMotion === undefined ? false : !!src.reduceMotion,
+      bgPlay: src.bgPlay === undefined ? false : !!src.bgPlay,
+      bgRotate: clampRotate(src.bgRotate === undefined ? DEFAULT_SETTINGS.bgRotate : src.bgRotate)
     };
+  }
+
+  // 本机轮播图池：仅接受白名单位图 data URL，去重、限量、限单张体积；非法项静默丢弃
+  function sanitizeSlides(raw) {
+    if (!Array.isArray(raw)) { return []; }
+    const out = [];
+    const seen = Object.create(null);
+    let total = 0;
+    for (let i = 0; i < raw.length && out.length < MAX_SLIDES; i += 1) {
+      const s = String(raw[i] || '').trim();
+      if (!SAFE_DATA_IMAGE.test(s) || s.length > MAX_SLID_DATAURL || seen[s]) { continue; }
+      if (total + s.length > MAX_SLIDES * MAX_SLID_DATAURL) { continue; }
+      seen[s] = true;
+      total += s.length;
+      out.push(s);
+    }
+    return out;
   }
 
   function sanitizeLinks(raw) {
@@ -273,6 +304,9 @@
       // 自定义颜色：仅接受 6 位 hex；自定义图标：仅接受白名单内位图 data URL（拒绝 http(s) 与 SVG）
       if (/^#[0-9a-f]{6}$/i.test(String(item.color || ''))) { clean.color = item.color; }
       if (SAFE_DATA_IMAGE.test(String(item.icon || ''))) { clean.icon = item.icon; }
+      // 收纳夹（分组）名称：去空格、限长 20；空串视为不分组
+      const group = typeof item.group === 'string' ? item.group.trim().slice(0, 20) : '';
+      if (group) { clean.group = group; }
       out.push(clean);
     }
     return out;
@@ -283,6 +317,7 @@
   const state = {
     settings: sanitizeSettings(null),
     bgImage: '',
+    bgSlides: [],
     links: []
   };
 
@@ -307,6 +342,9 @@
   // dock 与面板各自维护一份 id → 元素 的缓存，保证 keyed 复用互不干扰
   const dockTiles = new Map();
   const panelTiles = new Map();
+  // 面板里折叠起来的收纳夹（组名 → true），仅本页内存，不持久化
+  const collapsedHolds = new Map();
+  let slideTimer = null;
 
   const root = document.documentElement;
   const systemDarkMql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -335,6 +373,7 @@
   const dockPanelClose = $('dock-panel-close');
   const dockPanelCard = dockPanel.querySelector('.dock-panel-card');
   const panelGrid = $('panel-grid');
+  const panelGroups = $('panel-groups');
   const emptyTip = $('empty-tip');
   const focusToggleBtn = $('focus-toggle-btn');
   const settingsBtn = $('settings-btn');
@@ -359,6 +398,10 @@
   const bgUrl = $('bg-url');
   const bgUrlApply = $('bg-url-apply');
   const bgClear = $('bg-clear');
+  const bgPlay = $('bg-play');
+  const bgRotateRange = $('bg-rotate-range');
+  const bgRotateValue = $('bg-rotate-value');
+  const bgSlidesEl = $('bg-slides');
   const swatchesEl = $('swatches');
   const bgColor = $('bg-color');
   const veilRange = $('veil-range');
@@ -396,6 +439,8 @@
   const linkColor = $('link-color');
   const linkColorReset = $('link-color-reset');
   const linkPinned = $('link-pinned');
+  const linkGroup = $('link-group');
+  const groupHint = $('group-hint');
   const iconUpload = $('icon-upload');
   const iconFile = $('icon-file');
   const iconReset = $('icon-reset');
@@ -847,6 +892,7 @@
   let lastTintSrc = null;
   let wallpaperInfo = null;
   let lensFrame = null;
+  let tintSeq = 0;
 
   // 折射副本必须和 #bg-layer 的 cover 计算对齐：先算出壁纸在视口中的实际绘制尺寸，
   // 再按每块玻璃在视口里的偏移减去，得到各自的 background-position。
@@ -890,7 +936,10 @@
     const src = state.settings.bgMode === 'image' ? safeBgSource(state.bgImage) : '';
     if (!force && src === lastTintSrc) { scheduleLensAlign(); return; }
     lastTintSrc = src;
+    // 轮播切换很快时，先发起的解码可能后完成：只认最后一次请求的结果，避免染色与当前壁纸错位
+    const seq = ++tintSeq;
     inspectWallpaper(src).then(function (info) {
+      if (seq !== tintSeq) { return; }
       wallpaperInfo = info;
       root.style.setProperty('--glass-tint', info && info.rgb ? info.rgb.join(', ') : '163, 230, 53');
       scheduleLensAlign();
@@ -944,6 +993,10 @@
   }, { passive: true });
 
   // 视口变化或页面滚动后，折射副本的原点必须重新计算，否则会和壁纸错位
+  // 切回这个标签页时重新对齐计时器，避免后台期间被节流的定时器立刻触发
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { scheduleSlide(); }
+  });
   window.addEventListener('resize', scheduleLensAlign, { passive: true });
   window.addEventListener('scroll', scheduleLensAlign, { passive: true });
   // 层内滚动容器同理：卡片内容滚动后，里面每块玻璃的视口坐标都变了
@@ -973,6 +1026,7 @@
 
   function persistLinks() { return safeSet(patch(KEY_LINKS, state.links)); }
   function persistBgImage(src) { return safeSet(patch(KEY_BG, src)); }
+  function persistBgSlides() { return safeSet(patch(KEY_BG_SLIDES, state.bgSlides)); }
 
   /* ---------------- 背景 ---------------- */
 
@@ -1052,7 +1106,10 @@
     if (!src) { return; }
     bgPreviewImg.style.backgroundImage = cssUrl(src);
     bgPreviewImg.style.backgroundColor = '';
-    bgPreviewKind.textContent = /^data:image/i.test(src) ? '本机图片' : '网络图片';
+    const slideIndex = state.bgSlides.indexOf(src);
+    bgPreviewKind.textContent = slideIndex >= 0 && state.bgSlides.length > 1
+      ? '本机图片 · 轮播 ' + (slideIndex + 1) + '/' + state.bgSlides.length
+      : (/^data:image/i.test(src) ? '本机图片' : '网络图片');
   }
 
   function syncBgPanels() {
@@ -1082,9 +1139,12 @@
 
   function setBgMode(mode) {
     state.settings.bgMode = mode;
+    // 切到非图片背景时结束轮播（池子保留，切回图片后需再次手动开启）
+    if (mode !== 'image' && state.settings.bgPlay) { state.settings.bgPlay = false; }
     persistSettings();
     applyBackground();
     syncBgPanels();
+    applySlides();
     updateGlassTint();
   }
 
@@ -1158,22 +1218,195 @@
   function applyBgImage(src, remember) {
     state.bgImage = safeBgSource(src);
     state.settings.bgMode = 'image';
+    // 应用了一张不在轮播池里的图片（如网络图片链接）→ 停止轮播，否则它会被池里的图覆盖掉
+    if (state.bgSlides.indexOf(state.bgImage) < 0) { state.settings.bgPlay = false; }
     if (remember) { persistBgImage(state.bgImage); }
     persistSettings();
     applyBackground();
     syncBgPanels();
+    applySlides();
     updateGlassTint();
   }
 
   function clearBackground() {
     state.bgImage = '';
+    state.bgSlides = [];
     state.settings.bgMode = 'default';
+    state.settings.bgPlay = false;
+    stopSlideTimer();
     persistBgImage('');
+    persistBgSlides();
     persistSettingsNow();
     applyBackground();
     syncBgPanels();
+    applySlides();
     updateGlassTint(true);
     toast('已恢复默认背景');
+  }
+
+  /* ---------------- 本机多图轮播 ---------------- */
+
+  function slideActive() {
+    return !!(state.settings.bgPlay && state.settings.bgMode === 'image' && state.bgSlides.length >= 2);
+  }
+
+  function stopSlideTimer() {
+    if (slideTimer !== null) { clearTimeout(slideTimer); slideTimer = null; }
+  }
+
+  function scheduleSlide() {
+    stopSlideTimer();
+    if (!slideActive()) { return; }
+    slideTimer = setTimeout(function () { slideTimer = null; tickSlide(); }, clampRotate(state.settings.bgRotate) * 1000);
+  }
+
+  function tickSlide() {
+    if (!slideActive()) { return; }
+    // 后台标签页不推进轮播：每个新标签页都是独立页面实例，各自计时会让多开时切换速度翻倍
+    if (document.hidden) { scheduleSlide(); return; }
+    let i = state.bgSlides.indexOf(state.bgImage);
+    if (i < 0) { i = -1; }
+    const next = state.bgSlides[(i + 1) % state.bgSlides.length];
+    if (next && next !== state.bgImage) {
+      state.bgImage = next;
+      persistBgImage(next);
+      applyBackground();
+      syncBgPreview();
+      markActiveSlide();
+      updateGlassTint(true);
+    }
+    scheduleSlide();
+  }
+
+  function markActiveSlide() {
+    if (!bgSlidesEl) { return; }
+    Array.prototype.forEach.call(bgSlidesEl.querySelectorAll('.bg-slide'), function (el) {
+      const idx = Number(el.dataset.index);
+      const on = state.bgSlides[idx] === state.bgImage;
+      el.classList.toggle('active', on);
+      el.setAttribute('aria-current', on ? 'true' : 'false');
+    });
+  }
+
+  function renderSlideThumbs() {
+    if (!bgSlidesEl) { return; }
+    bgSlidesEl.innerHTML = '';
+    state.bgSlides.forEach(function (src, index) {
+      const item = document.createElement('div');
+      item.className = 'bg-slide';
+      item.dataset.index = String(index);
+      item.style.backgroundImage = cssUrl(src);
+      item.setAttribute('role', 'img');
+      item.setAttribute('aria-label', '第 ' + (index + 1) + ' 张轮播图片');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'bg-slide-del';
+      del.setAttribute('aria-label', '移除第 ' + (index + 1) + ' 张轮播图片');
+      del.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>';
+      del.addEventListener('click', function (e) { e.stopPropagation(); removeSlid(index); });
+      item.appendChild(del);
+      bgSlidesEl.appendChild(item);
+    });
+  }
+
+  // 同步轮播控件与缩略图池，并在条件满足时重启计时器
+  function applySlides() {
+    if (bgPlay) {
+      bgPlay.checked = !!state.settings.bgPlay && state.bgSlides.length >= 2;
+      bgPlay.disabled = state.bgSlides.length < 2;
+    }
+    const rotate = clampRotate(state.settings.bgRotate);
+    if (bgRotateRange) {
+      bgRotateRange.value = String(rotate);
+      bgRotateRange.disabled = !(state.settings.bgPlay && state.bgSlides.length >= 2);
+    }
+    if (bgRotateValue) { bgRotateValue.textContent = rotate + 's'; }
+    renderSlideThumbs();
+    markActiveSlide();
+    scheduleSlide();
+  }
+
+  function removeSlid(index) {
+    if (index < 0 || index >= state.bgSlides.length) { return; }
+    const wasCurrent = state.bgSlides[index] === state.bgImage;
+    state.bgSlides.splice(index, 1);
+    if (state.bgSlides.length === 0) {
+      state.bgImage = '';
+      state.settings.bgMode = 'default';
+      state.settings.bgPlay = false;
+      stopSlideTimer();
+      persistBgSlides();
+      persistBgImage('');
+      persistSettingsNow();
+      applyBackground();
+      syncBgPanels();
+      applySlides();
+      updateGlassTint(true);
+      toast('已移除本机图片，恢复默认背景');
+      return;
+    }
+    if (wasCurrent) {
+      const next = state.bgSlides[Math.min(index, state.bgSlides.length - 1)];
+      state.bgImage = next;
+      persistBgImage(next);
+    }
+    if (state.bgSlides.length < 2) { state.settings.bgPlay = false; persistSettingsNow(); }
+    persistBgSlides();
+    applyBackground();
+    syncBgPanels();
+    applySlides();
+    updateGlassTint(true);
+    toast('已移除 1 张本机图片');
+  }
+
+  // 把选中的本机图片逐张压缩后加入轮播池；第一张新增图设为当前背景（保留「选择题图=换背景」的旧习惯）
+  function addLocalImages(fileList) {
+    const files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) { return; }
+    const room = MAX_SLIDES - state.bgSlides.length;
+    if (room <= 0) { toast('轮播图片已达上限 ' + MAX_SLIDES + ' 张'); return; }
+    const take = files.slice(0, room);
+    const overflow = files.length - take.length;
+    toast('正在处理 ' + take.length + ' 张图片…');
+    let total = 0;
+    state.bgSlides.forEach(function (s) { total += s.length; });
+    let added = 0, failed = 0, tooBig = 0;
+    let firstAdded = '';
+    let chain = Promise.resolve();
+    take.forEach(function (file) {
+      chain = chain.then(function () {
+        if (!/^image\//.test(file.type || '')) { failed += 1; return undefined; }
+        if (file.size > MAX_UPLOAD_BYTES) { tooBig += 1; return undefined; }
+        return decodeImage(file).then(compressImage).then(function (dataUrl) {
+          if (!SAFE_DATA_IMAGE.test(dataUrl) || dataUrl.length > MAX_SLID_DATAURL) { tooBig += 1; return; }
+          if (state.bgSlides.indexOf(dataUrl) >= 0) { return; }
+          if (total + dataUrl.length > MAX_SLIDES * MAX_SLID_DATAURL) { tooBig += 1; return; }
+          total += dataUrl.length;
+          state.bgSlides.push(dataUrl);
+          if (!firstAdded) { firstAdded = dataUrl; }
+          added += 1;
+        }).catch(function () { failed += 1; });
+      });
+    });
+    chain.then(function () {
+      if (added > 0) {
+        state.bgImage = firstAdded;
+        state.settings.bgMode = 'image';
+        persistBgSlides();
+        persistBgImage(state.bgImage);
+        persistSettingsNow();
+        applyBackground();
+        syncBgPanels();
+        applySlides();
+        updateGlassTint(true);
+      }
+      const parts = [];
+      if (added) { parts.push('已添加 ' + added + ' 张'); }
+      if (failed) { parts.push(failed + ' 张无法处理'); }
+      if (tooBig) { parts.push(tooBig + ' 张过大或超出上限'); }
+      if (overflow) { parts.push(overflow + ' 张超出 ' + MAX_SLIDES + ' 张上限'); }
+      toast(parts.length ? parts.join('，') : '未能添加图片');
+    });
   }
 
   /* ---------------- 时钟 ---------------- */
@@ -1451,7 +1684,7 @@
   }
 
   // 按 id 复用 DOM：只有 url / 颜色 / 图标变了才重建，避免 favicon 被重复请求
-  function syncTiles(container, links, mode, cache, addEl) {
+  function syncTiles(container, links, mode, cache, addEl, noPrune) {
     const desired = [];
     const alive = Object.create(null);
 
@@ -1476,12 +1709,14 @@
       desired.push(tile);
     });
 
-    Array.from(cache.keys()).forEach(function (id) {
-      if (alive[id]) { return; }
-      const el = cache.get(id);
-      if (el) { el.remove(); }
-      cache.delete(id);
-    });
+    if (!noPrune) {
+      Array.from(cache.keys()).forEach(function (id) {
+        if (alive[id]) { return; }
+        const el = cache.get(id);
+        if (el) { el.remove(); }
+        cache.delete(id);
+      });
+    }
 
     let cursor = container.firstElementChild;
     desired.forEach(function (tile) {
@@ -1517,8 +1752,77 @@
     scheduleLensAlign();
   }
 
+  // 把捷径按 group 分桶：未分组的排最前，其余按首次出现的顺序
+  function groupLinks(links) {
+    const buckets = new Map();
+    links.forEach(function (l) {
+      const g = l.group || '';
+      if (!buckets.has(g)) { buckets.set(g, []); }
+      buckets.get(g).push(l);
+    });
+    const names = Array.from(buckets.keys());
+    const ordered = names.indexOf('') >= 0 ? [''].concat(names.filter(function (n) { return n; })) : names;
+    return ordered.map(function (n) { return { name: n, links: buckets.get(n) }; });
+  }
+
+  let panelGroupSig = '';
+  const groupGrids = new Map();
+
+  // 面板 = 未分组网格（#panel-grid）+ 各收纳夹（#panel-groups 内的 details.hold）
+  // 每个容器各自复用同一份 panelTiles 缓存；只有分组结构变化时才重建容器，平时只做 keyed 同步
   function renderPanelGrid() {
-    syncTiles(panelGrid, state.links, 'panel', panelTiles, ensureAddTile());
+    const buckets = groupLinks(state.links);
+    const named = buckets.filter(function (b) { return b.name; });
+    const sig = JSON.stringify(named.map(function (b) {
+      return [b.name, b.links.map(function (l) { return l.id; })];
+    }));
+    if (sig !== panelGroupSig) {
+      panelGroupSig = sig;
+      panelGroups.innerHTML = '';
+      groupGrids.clear();
+      named.forEach(function (b) {
+        const details = document.createElement('details');
+        details.className = 'hold';
+        details.dataset.group = b.name;
+        details.open = !collapsedHolds.get(b.name);
+        const summary = document.createElement('summary');
+        summary.className = 'hold-summary';
+        const nm = document.createElement('span');
+        nm.className = 'hold-name';
+        nm.textContent = b.name;
+        const ct = document.createElement('span');
+        ct.className = 'hold-count';
+        ct.textContent = b.links.length + ' 个';
+        summary.appendChild(nm);
+        summary.appendChild(ct);
+        details.appendChild(summary);
+        const holderGrid = document.createElement('div');
+        holderGrid.className = 'grid hold-grid';
+        details.appendChild(holderGrid);
+        details.addEventListener('toggle', function () {
+          collapsedHolds.set(b.name, !details.open);
+          scheduleLensAlign();
+        });
+        panelGroups.appendChild(details);
+        groupGrids.set(b.name, holderGrid);
+      });
+    }
+
+    const alive = Object.create(null);
+    buckets.forEach(function (b) {
+      const container = b.name ? groupGrids.get(b.name) : panelGrid;
+      if (!container) { return; }
+      b.links.forEach(function (l) { alive[l.id] = true; });
+      syncTiles(container, b.links, 'panel', panelTiles, b.name ? null : ensureAddTile(), true);
+    });
+    if (!buckets.some(function (b) { return !b.name; })) { ensureAddTile(); }
+
+    Array.from(panelTiles.keys()).forEach(function (id) {
+      if (alive[id]) { return; }
+      const el = panelTiles.get(id);
+      if (el) { el.remove(); }
+      panelTiles.delete(id);
+    });
     scheduleLensAlign();
   }
 
@@ -1553,14 +1857,27 @@
     if (add && panelGrid.lastElementChild !== add) { panelGrid.appendChild(add); }
   }
 
+  // 拖拽只改变「同一个容器内」的顺序：把该容器里的 id 顺序写回 state.links 中这些 id 原来占据的位置，
+  // 跨收纳夹/跨未分组区的相对位置不变（避免把卡片悄悄搬进别的组）
   function saveOrder() {
-    const ids = Array.prototype.map.call(panelGrid.querySelectorAll('.tile[data-id]'), function (el) {
-      return el.dataset.id;
-    });
-    // 面板里的 id 必须覆盖全部捷径，否则宁可放弃这次排序
-    if (ids.length !== state.links.length) { return; }
     const byId = new Map(state.links.map(function (l) { return [l.id, l]; }));
-    state.links = ids.map(function (id) { return byId.get(id); }).filter(Boolean);
+    let changed = false;
+    const containers = [panelGrid].concat(Array.from(panelGroups.querySelectorAll('.hold-grid')));
+    containers.forEach(function (container) {
+      const ids = Array.prototype.map.call(container.querySelectorAll('.tile[data-id]'), function (el) { return el.dataset.id; });
+      if (!ids.length) { return; }
+      const slots = [];
+      state.links.forEach(function (l, i) { if (ids.indexOf(l.id) >= 0) { slots.push(i); } });
+      if (slots.length !== ids.length) { return; }
+      let k = 0;
+      slots.forEach(function (i) {
+        const want = byId.get(ids[k]);
+        if (state.links[i].id !== want.id) { changed = true; }
+        state.links[i] = want;
+        k += 1;
+      });
+    });
+    if (!changed) { return; }
     persistLinks();
     // 立即同步一级界面：dock 顺序与数字键角标都不该等到关面板才更新
     renderDock();
@@ -1568,9 +1885,14 @@
 
   /* ---------------- 拖拽（缓存 rect，避免 dragover 强制同步布局） ---------------- */
 
+  // 当前拖拽卡片所在的容器：只能在本容器内换位（跨组由编辑表单改「收纳夹」）
+  function dragContainer() {
+    return dragEl && dragEl.parentElement ? dragEl.parentElement : panelGrid;
+  }
+
   function refreshDragRects() {
     dragRects = [];
-    Array.prototype.forEach.call(panelGrid.querySelectorAll('.tile[data-id]'), function (el) {
+    Array.prototype.forEach.call(dragContainer().querySelectorAll('.tile[data-id]'), function (el) {
       if (el === dragEl) { return; }
       const r = el.getBoundingClientRect();
       dragRects.push({
@@ -1593,7 +1915,8 @@
     return best;
   }
 
-  panelGrid.addEventListener('dragstart', function (e) {
+  // 事件委托在面板卡片上：未分组区 #panel-grid 与各收纳夹 .hold-grid 都能拖
+  dockPanelCard.addEventListener('dragstart', function (e) {
     const tile = e.target.closest ? e.target.closest('.tile[data-id]') : null;
     if (!tile) { return; }
     dragEl = tile;
@@ -1605,8 +1928,10 @@
     }
   });
 
-  panelGrid.addEventListener('dragover', function (e) {
+  dockPanelCard.addEventListener('dragover', function (e) {
     if (!dragEl) { return; }
+    const container = dragContainer();
+    if (!container.contains(e.target)) { return; }
     e.preventDefault();
     if (e.dataTransfer) { e.dataTransfer.dropEffect = 'move'; }
     const target = getDragTarget(e.clientX, e.clientY);
@@ -1616,13 +1941,13 @@
       : e.clientX > target.left + target.width / 2;
     const ref = after ? target.el.nextElementSibling : target.el;
     if (ref === dragEl || dragEl.nextElementSibling === ref) { return; }
-    panelGrid.insertBefore(dragEl, ref);
+    container.insertBefore(dragEl, ref);
     refreshDragRects();
   });
 
-  panelGrid.addEventListener('drop', function (e) { e.preventDefault(); });
+  dockPanelCard.addEventListener('drop', function (e) { e.preventDefault(); });
 
-  panelGrid.addEventListener('dragend', function () {
+  dockPanelCard.addEventListener('dragend', function () {
     if (!dragEl) { return; }
     dragEl.classList.remove('dragging');
     dragEl = null;
@@ -1645,6 +1970,14 @@
     linkModalTitle.textContent = link ? '编辑快捷方式' : '添加快捷方式';
     linkName.value = link ? link.name : '';
     linkUrl.value = link ? link.url : '';
+    if (linkGroup) { linkGroup.value = link && link.group ? link.group : ''; }
+    if (groupHint) {
+      const names = [];
+      state.links.forEach(function (l) { if (l.group && names.indexOf(l.group) < 0) { names.push(l.group); } });
+      groupHint.textContent = names.length
+        ? '已有收纳夹：' + names.join('、') + '。填已有名称会收进对应收纳夹，留空则不分组。'
+        : '同一名称的卡片会收进「所有捷径」面板里的同一个收纳夹。';
+    }
     if (linkPinned) { linkPinned.checked = link ? link.pinned !== false : true; }
     editingColor = link && /^#[0-9a-f]{6}$/i.test(String(link.color || '')) ? link.color : '';
     editingIcon = link && SAFE_DATA_IMAGE.test(String(link.icon || '')) ? link.icon : '';
@@ -1669,6 +2002,7 @@
     const finalColor = /^#[0-9a-f]{6}$/i.test(String(editingColor || '')) ? editingColor : '';
     const finalIcon = editingIcon && SAFE_DATA_IMAGE.test(editingIcon) ? editingIcon : '';
     const finalPinned = linkPinned ? !!linkPinned.checked : true;
+    const finalGroup = linkGroup ? linkGroup.value.trim().slice(0, 20) : '';
     const wasEditing = !!editingId;
 
     if (editingId) {
@@ -1677,12 +2011,14 @@
         item.name = finalName;
         item.url = finalUrl;
         item.pinned = finalPinned;
+        if (finalGroup) { item.group = finalGroup; } else { delete item.group; }
         if (finalColor) { item.color = finalColor; } else { delete item.color; }
         if (finalIcon) { item.icon = finalIcon; } else { delete item.icon; }
       }
     } else {
       if (state.links.length >= MAX_LINKS) { toast('捷径数量已达上限 ' + MAX_LINKS); return; }
       const item = { id: uid(), name: finalName, url: finalUrl, pinned: finalPinned };
+      if (finalGroup) { item.group = finalGroup; }
       if (finalColor) { item.color = finalColor; }
       if (finalIcon) { item.icon = finalIcon; }
       state.links.push(item);
@@ -1726,10 +2062,11 @@
   function exportData() {
     const payload = {
       app: 'clean-start',
-      version: 8,
+      version: 9,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       bgImage: state.bgImage,
+      bgSlides: state.bgSlides,
       links: state.links
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1747,6 +2084,8 @@
   }
 
   function applyAllFromState() {
+    // 轮播开启但可用图片不足 2 张时，静默关闭轮播（数据被手工改坏 / 旧备份的兜底）
+    if (state.settings.bgPlay && state.bgSlides.length < 2) { state.settings.bgPlay = false; }
     applyBackground();
     applyLayout();
     applySpotlight();
@@ -1759,6 +2098,7 @@
     syncSettingsPanels();
     renderEngineUI();
     renderLinks();
+    applySlides();
     updateGlassTint(true);
   }
 
@@ -1805,6 +2145,7 @@
         rawBg = data.settings.bgImage;
       }
       const nextBg = safeBgSource(rawBg);
+      const nextSlides = sanitizeSlides(data.bgSlides);
       const rawLinks = Array.isArray(data.links) ? data.links : null;
       const clean = rawLinks ? sanitizeLinks(rawLinks) : null;
       const skipped = clean ? rawLinks.length - clean.length : 0;
@@ -1812,9 +2153,10 @@
       setDataBansy(true);
       state.settings = nextSettings;
       state.bgImage = nextBg;
+      state.bgSlides = nextSlides;
       if (clean) { state.links = clean; }
       applyTheme(state.settings.theme);
-      Promise.all([persistSettingsNow(), persistLinks(), persistBgImage(state.bgImage)]).then(function (results) {
+      Promise.all([persistSettingsNow(), persistLinks(), persistBgImage(state.bgImage), persistBgSlides()]).then(function (results) {
         if (!importing) { return; }
         setDataBansy(false);
         let anyFailed = false;
@@ -2003,20 +2345,45 @@
   bgUpload.addEventListener('click', function () { bgFile.click(); });
 
   bgFile.addEventListener('change', function () {
-    const file = bgFile.files && bgFile.files[0];
+    // 先把 live FileList 拷贝成数组，再清空 input.value（清空会让原 FileList 立即变空）
+    const picked = bgFile.files ? Array.prototype.slice.call(bgFile.files) : [];
     bgFile.value = '';
-    if (!file) { return; }
-    if (!/^image\//.test(file.type)) { toast('请选择图片文件'); return; }
-    if (file.size > MAX_UPLOAD_BYTES) { toast('图片过大（上限 20MB）'); return; }
-    toast('正在处理图片…');
-    decodeImage(file)
-      .then(compressImage)
-      .then(function (dataUrl) {
-        applyBgImage(dataUrl, true);
-        toast('背景已更新');
-      })
-      .catch(function () { toast('图片处理失败，换一张试试'); });
+    if (!picked.length) { return; }
+    addLocalImages(picked);
   });
+
+  if (bgPlay) {
+    bgPlay.addEventListener('change', function () {
+      if (state.bgSlides.length < 2) {
+        bgPlay.checked = false;
+        state.settings.bgPlay = false;
+        persistSettings();
+        applySlides();
+        toast('至少添加 2 张本机图片才能轮播');
+        return;
+      }
+      state.settings.bgPlay = bgPlay.checked;
+      if (state.settings.bgPlay && state.settings.bgMode !== 'image') {
+        state.settings.bgMode = 'image';
+        if (!state.bgImage || state.bgSlides.indexOf(state.bgImage) < 0) { state.bgImage = state.bgSlides[0]; }
+        persistBgImage(state.bgImage);
+        applyBackground();
+        syncBgPanels();
+      }
+      persistSettings();
+      applySlides();
+    });
+  }
+
+  if (bgRotateRange) {
+    bgRotateRange.addEventListener('input', function () {
+      state.settings.bgRotate = clampRotate(bgRotateRange.value);
+      if (bgRotateValue) { bgRotateValue.textContent = state.settings.bgRotate + 's'; }
+      persistSettings();
+      scheduleSlide();
+    });
+    bgRotateRange.addEventListener('change', persistSettingsNow);
+  }
 
   bgUrlApply.addEventListener('click', function () {
     const v = bgUrl.value.trim();
@@ -2318,11 +2685,20 @@
       if (!changes || typeof changes !== 'object') { return; }
       if (area && area !== 'local') { return; }
       let settingsChanged = false;
+      let slidesChanged = false;
+      let bgChanged = false;
       if (changes[KEY_SETTINGS]) {
         const next = sanitizeSettings(changes[KEY_SETTINGS].newValue);
         if (JSON.stringify(next) !== JSON.stringify(state.settings)) {
           state.settings = next;
           settingsChanged = true;
+        }
+      }
+      if (changes[KEY_BG_SLIDES]) {
+        const nextSlides = sanitizeSlides(changes[KEY_BG_SLIDES].newValue);
+        if (JSON.stringify(nextSlides) !== JSON.stringify(state.bgSlides)) {
+          state.bgSlides = nextSlides;
+          slidesChanged = true;
         }
       }
       if (changes[KEY_LINKS]) {
@@ -2336,22 +2712,26 @@
         const nextBg = safeBgSource(changes[KEY_BG].newValue);
         if (nextBg !== state.bgImage) {
           state.bgImage = nextBg;
+          bgChanged = true;
           updateGlassTint(true);
         }
       }
       if (settingsChanged) {
         applyTheme(state.settings.theme);
-        applyBackground();
         applyLayout();
         applySpotlight();
         applyClock();
         applyDockIcon();
         applyMotionPreference();
         syncView();
-        syncBgPanels();
         syncClockVisible();
         syncSettingsPanels();
         renderEngineUI();
+      }
+      if (settingsChanged || slidesChanged || bgChanged) {
+        applyBackground();
+        syncBgPanels();
+        applySlides();
       }
     });
   }
@@ -2362,7 +2742,7 @@
     let data = {};
     let readOk = true;
     try {
-      const got = await store.get([KEY_SETTINGS, KEY_LINKS, KEY_BG]);
+      const got = await store.get([KEY_SETTINGS, KEY_LINKS, KEY_BG, KEY_BG_SLIDES]);
       data = got && typeof got === 'object' ? got : {};
     } catch (e) {
       data = {};
@@ -2379,6 +2759,21 @@
     state.settings = sanitizeSettings(rawSettings);
     applyTheme(state.settings.theme); // 尽早应用，减少首帧主题闪烁
     state.bgImage = safeBgSource(rawBg);
+    state.bgSlides = sanitizeSlides(data[KEY_BG_SLIDES]);
+    // 存储里的轮播池若含非法项/重复项/超量，清洗后回写一次，避免下次再加载脏数据
+    const slidesDirty = Array.isArray(data[KEY_BG_SLIDES]) && JSON.stringify(state.bgSlides) !== JSON.stringify(data[KEY_BG_SLIDES]);
+
+    // 轮播数据自洽：开启轮播必须有 2 张以上图片且当前是图片模式；当前图不在池里时取池中第一张
+    let bgImageFixed = false;
+    if (state.settings.bgPlay && (state.settings.bgMode !== 'image' || state.bgSlides.length < 2)) {
+      state.settings.bgPlay = false;
+    }
+    if (state.settings.bgPlay && state.bgSlides.length >= 2 && state.bgSlides.indexOf(state.bgImage) < 0) {
+      state.bgImage = state.bgSlides[0];
+      bgImageFixed = true;
+    }
+    // 轮播被静默纠正（缺图或模式不符）时，需把纠正后的结果写回
+    const bgPlayCorrected = state.settings.bgPlay !== sanitizeSettings(rawSettings).bgPlay;
 
     const hasLinksKey = Object.prototype.hasOwnProperty.call(data, KEY_LINKS);
     const clean = sanitizeLinks(data[KEY_LINKS]);
@@ -2396,11 +2791,12 @@
 
     // 只在首次使用时写默认值；读取失败时绝不写回，避免覆盖用户数据
     const writes = [];
-    if (readOk && !Object.prototype.hasOwnProperty.call(data, KEY_SETTINGS)) { writes.push(persistSettingsNow()); }
+    if (readOk && !Object.prototype.hasOwnProperty.call(data, KEY_SETTINGS) || readOk && bgPlayCorrected) { writes.push(persistSettingsNow()); }
     if (readOk && !hasLinksKey) { writes.push(persistLinks()); }
-    if (readOk && migrated && !Object.prototype.hasOwnProperty.call(data, KEY_BG)) {
+    if (readOk && (bgImageFixed || (migrated && !Object.prototype.hasOwnProperty.call(data, KEY_BG)))) {
       writes.push(persistBgImage(state.bgImage));
     }
+    if (readOk && slidesDirty) { writes.push(persistBgSlides()); }
     await Promise.all(writes);
 
     applyBackground();
@@ -2418,6 +2814,7 @@
     scheduleClock();
     renderEngineUI();
     renderLinks();
+    applySlides();
     updateGlassTint(true);
     setupStorageSync();
 

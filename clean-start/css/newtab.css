@@ -1342,6 +1342,103 @@ body {
 
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---------------- 本机多图轮播：缩略图池 ---------------- */
+
+.bg-slides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.bg-slides:empty { display: none; }
+
+.bg-slide {
+  position: relative;
+  width: 58px;
+  height: 40px;
+  border-radius: 6px;
+  background-color: var(--surface-strong);
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+
+.bg-slide.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.bg-slide-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.86;
+  transition: opacity 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.bg-slide-del:hover { opacity: 1; background: rgba(0, 0, 0, 0.78); }
+
+/* ---------------- 收纳夹（所有捷径面板里的分组） ---------------- */
+
+.panel-groups { display: flex; flex-direction: column; gap: 4px; }
+.panel-groups:empty { display: none; }
+
+.hold { border-top: 1px solid var(--stroke); }
+
+.hold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+  list-style: none;
+  transition: color 0.16s var(--ease);
+}
+
+.hold-summary::-webkit-details-marker { display: none; }
+.hold-summary::marker { content: ""; }
+.hold-summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease);
+  opacity: 0.62;
+}
+.hold[open] > .hold-summary::before { transform: rotate(45deg); }
+.hold-summary:hover { color: var(--accent); }
+.hold-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+
+.hold-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hold-count { flex: 0 0 auto; font-size: 11px; font-weight: 500; color: var(--text-faint); }
+
+.hold-grid { margin-top: 4px; padding-bottom: 14px; }
+
+/* 原生 details 收起时，UA 规则是 `details:not([open]) > :not(summary) { display: none }`，
+   但作者样式里 .grid 的 display:grid 优先级更高，会把收起规则盖掉——必须显式补一条 */
+.hold:not([open]) > .hold-grid { display: none; }
+
 /* ---------------- responsive ---------------- */
 
 /* 触屏：没有 hover，操作按钮常显 */

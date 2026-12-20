@@ -112,7 +112,9 @@ async function main() {
   // 把场景钩子放进全局：e2e 文件本身不在页面内执行，只负责调度
   const helpers = require('./helpers.js');
   helpers.eq = eq; helpers.ok = ok; helpers.sleep = sleep;
-  const scenarios = require('./scenarios.js');
+  // 场景文件：核心回归 + 轮播 + 收纳夹；设置 CS_SCENARIOS 可只跑某个专项文件
+  const files = process.env.CS_SCENARIOS ? [process.env.CS_SCENARIOS] : ['scenarios.js', 'scenarios_slides.js', 'scenarios_groups.js', 'scenarios_more.js'];
+  const scenarios = files.reduce(function (acc, f) { return acc.concat(require('./' + f)); }, []);
   try {
     for (const sc of scenarios) {
       if (FILTER && !sc.name.includes(FILTER)) { continue; }

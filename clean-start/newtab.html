@@ -93,6 +93,7 @@
       </button>
     </div>
     <div id="panel-grid" class="grid"></div>
+    <div id="panel-groups" class="panel-groups"></div>
   </div>
 </div>
 
@@ -189,13 +190,24 @@
 
         <div id="bg-image-panel" class="sub-panel">
           <button id="bg-upload" class="ghost-btn" type="button">从本机选择图片</button>
-          <input id="bg-file" type="file" accept="image/*" hidden>
+          <input id="bg-file" type="file" accept="image/*" hidden multiple>
           <div class="inline-row">
             <label class="sr-only" for="bg-url">图片链接</label>
             <input id="bg-url" class="text-input" type="url" inputmode="url" placeholder="或粘贴图片链接 https://…" spellcheck="false">
             <button id="bg-url-apply" class="ghost-btn compact" type="button">应用</button>
           </div>
           <p class="hint">本机图片仅保存在浏览器本地；粘贴网络图片会向该地址发起请求。</p>
+          <label class="switch-row" for="bg-play">
+            <span>本机多图轮播</span>
+            <input id="bg-play" type="checkbox" class="switch">
+          </label>
+          <div class="inline-row">
+            <label class="veil-label" for="bg-rotate-range">轮播间隔</label>
+            <input id="bg-rotate-range" type="range" min="5" max="300" step="5" class="range">
+            <output id="bg-rotate-value" class="veil-value" for="bg-rotate-range">30s</output>
+          </div>
+          <div id="bg-slides" class="bg-slides" role="group" aria-label="本机轮播图片"></div>
+          <p class="hint">可一次选多张本机图片（最多 12 张），轮播只在它们之间按间隔切换；网络图片链接与纯色背景不参与轮播。</p>
         </div>
 
         <div id="bg-color-panel" class="sub-panel">
@@ -336,6 +348,11 @@
     <div class="field">
       <label class="field-label" for="link-url">网址</label>
       <input id="link-url" class="text-input" type="text" placeholder="例如：zhihu.com" spellcheck="false">
+    </div>
+    <div class="field">
+      <label class="field-label" for="link-group">收纳夹（分组）</label>
+      <input id="link-group" class="text-input" type="text" placeholder="可选，例如：学习；留空则不分组" spellcheck="false">
+      <p id="group-hint" class="hint">同一名称的卡片会收进「所有捷径」面板里的同一个收纳夹。</p>
     </div>
     <div class="field">
       <label class="field-label" for="link-color">卡片颜色</label>

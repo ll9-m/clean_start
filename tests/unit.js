@@ -11,7 +11,7 @@ function stubElement() {
   return new Proxy(el, { get(t, k) { if (k in t) { return t[k]; } return function () { return stubElement(); }; } });
 }
 function loadFunctions() {
-  const names = ['ENGINES', 'DEFAULT_SETTINGS', 'KEY_SETTINGS', 'MAX_LINKS', 'MAX_IMPORT_BYTES', 'safeHttpUrl', 'safeTemplate', 'normalizeUrl', 'safeBgSource', 'sanitizeSettings', 'sanitizeLinks', 'calcExpression', 'formatCalc', 'looksLikeUrl', 'hostOf', 'faviconOf', 'clampVeil', 'safeHexColor'];
+  const names = ['ENGINES', 'DEFAULT_SETTINGS', 'KEY_SETTINGS', 'MAX_LINKS', 'MAX_IMPORT_BYTES', 'safeHttpUrl', 'safeTemplate', 'normalizeUrl', 'safeBgSource', 'sanitizeSettings', 'sanitizeLinks', 'calcExpression', 'formatCalc', 'looksLikeUrl', 'hostOf', 'faviconOf', 'clampVeil', 'safeHexColor', 'clampRotate', 'sanitizeSlides', 'MAX_SLIDES'];
   const marker = '\n  init();\n}());';
   if (src.indexOf(marker) < 0) { throw new Error('找不到 IIFE 结尾，无法导出纯函数'); }
   const code = src.replace(marker, '\n  return { ' + names.join(', ') + ' };\n}());');
@@ -44,5 +44,20 @@ if (require.main === module) {
   eq('calcExpression 除零返回 null', f.calcExpression('1/0'), null);
   eq('looksLikeUrl 识别域名', f.looksLikeUrl('github.com'), true);
   eq('looksLikeUrl 拒绝算式', f.looksLikeUrl('1+2'), false);
+  eq('clampRotate 下限 5', f.clampRotate(1), 5);
+  eq('clampRotate 上限 300', f.clampRotate(999), 300);
+  eq('clampRotate 按 5 对齐', f.clampRotate(33), 35);
+  eq('sanitizeSettings bgPlay 默认 false', f.sanitizeSettings({}).bgPlay, false);
+  eq('sanitizeSettings bgRotate 默认 30', f.sanitizeSettings({}).bgRotate, 30);
+  eq('sanitizeLinks 保留合法 group', f.sanitizeLinks([{ id: 'a', name: 'A', url: 'https://a.example/', group: ' 学习 ' }])[0].group, '学习');
+  eq('sanitizeLinks group 截断 20 字', f.sanitizeLinks([{ id: 'a', name: 'A', url: 'https://a.example/', group: 'x'.repeat(40) }])[0].group.length, 20);
+  eq('sanitizeLinks 非字符串 group 被丢弃', f.sanitizeLinks([{ id: 'a', name: 'A', url: 'https://a.example/', group: 7 }])[0].group, undefined);
+  (function () {
+    const imgs = []; for (let i = 0; i < 20; i += 1) { imgs.push('data:image/png;base64,' + 'A'.repeat(20) + i); }
+    eq('sanitizeSlides 最多 12 张', f.sanitizeSlides(imgs).length, f.MAX_SLIDES);
+    eq('sanitizeSlides 去重', f.sanitizeSlides([imgs[0], imgs[0], imgs[1]]).length, 2);
+    eq('sanitizeSlides 拒绝非位图 data URL', f.sanitizeSlides(['data:image/svg+xml;base64,PHN2Zz4=', 'javascript:alert(1)', 'https://a.example/x.png']).length, 0);
+    eq('sanitizeSlides 非数组返回空', f.sanitizeSlides('nope').length, 0);
+  }());
   module.exports.done();
 }
