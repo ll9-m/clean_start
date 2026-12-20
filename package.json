@@ -1,0 +1,11 @@
+{
+  "name": "clean-start",
+  "private": true,
+  "version": "1.0.0",
+  "description": "轻起始页浏览器扩展（零依赖，无构建）",
+  "scripts": {
+    "test": "node tests/static.js && node tests/unit.js && node tests/e2e.js",
+    "test:unit": "node tests/unit.js",
+    "test:e2e": "node tests/e2e.js"
+  }
+}

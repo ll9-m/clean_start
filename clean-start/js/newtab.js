@@ -97,9 +97,12 @@
     return obj;
   }
 
+  // 返回是否写入成功：调用方（尤其导入）需要据此判断是否如实告知用户，
+  // 不能让「写入失败」被当成「备份已导入」。
   function safeSet(obj) {
-    return Promise.resolve(store.set(obj)).catch(function () {
+    return Promise.resolve(store.set(obj)).then(function () { return true; }).catch(function () {
       toast('本地存储写入失败，改动可能不会保留');
+      return false;
     });
   }
 
@@ -290,6 +293,7 @@
   let editingIcon = '';
   let focusExpanded = false;
   let savingLink = false;
+  let importing = false;
   let pendingConfirm = null;
   // 聚焦遮罩的两个触发源互相独立，避免搜索框失焦把面板的遮罩一起关掉。
   // armed：首屏的自动聚焦是程序化聚焦，不算用户意图；用户真的动过鼠标 / 键盘后才允许触发。
@@ -1742,7 +1746,32 @@
     toast('备份已导出');
   }
 
+  function applyAllFromState() {
+    applyBackground();
+    applyLayout();
+    applySpotlight();
+    applyClock();
+    applyDockIcon();
+    applyMotionPreference();
+    syncView();
+    syncBgPanels();
+    syncClockVisible();
+    syncSettingsPanels();
+    renderEngineUI();
+    renderLinks();
+    updateGlassTint(true);
+  }
+
+  // 导入写入期间锁住数据区按钮，避免慢写盘与「重置 / 再导入 / 导出」交错造成半截写入
+  function setDataBansy(busy) {
+    importing = busy;
+    [dataExport, dataImport, dataReset].forEach(function (btn) {
+      if (btn) { btn.disabled = busy; }
+    });
+  }
+
   function importData(file) {
+    if (importing) { return; }
     if (file.size > MAX_IMPORT_BYTES) {
       toast('备份文件过大（上限 30MB）');
       return;
@@ -1756,38 +1785,48 @@
         toast('文件格式不正确');
         return;
       }
-      if (!data || typeof data !== 'object') {
+      // 只接受本应用导出的备份对象：缺 app 标识、字段形状不对都拒绝，避免任意 JSON 覆盖用户数据
+      if (!data || typeof data !== 'object' || Array.isArray(data) || data.app !== 'clean-start') {
         toast('文件格式不正确');
         return;
       }
-      if (data.settings && typeof data.settings === 'object') {
-        state.settings = sanitizeSettings(data.settings);
+      if (data.settings !== undefined && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings))) {
+        toast('文件格式不正确');
+        return;
       }
+      if (data.links !== undefined && !Array.isArray(data.links)) {
+        toast('文件格式不正确');
+        return;
+      }
+      const hadSettings = !!data.settings;
+      const nextSettings = hadSettings ? sanitizeSettings(data.settings) : state.settings;
       let rawBg = typeof data.bgImage === 'string' ? data.bgImage : '';
-      if (!rawBg && data.settings && typeof data.settings.bgImage === 'string') {
+      if (!rawBg && hadSettings && typeof data.settings.bgImage === 'string') {
         rawBg = data.settings.bgImage;
       }
-      state.bgImage = safeBgSource(rawBg);
+      const nextBg = safeBgSource(rawBg);
+      const rawLinks = Array.isArray(data.links) ? data.links : null;
+      const clean = rawLinks ? sanitizeLinks(rawLinks) : null;
+      const skipped = clean ? rawLinks.length - clean.length : 0;
 
-      const clean = sanitizeLinks(data.links);
+      setDataBansy(true);
+      state.settings = nextSettings;
+      state.bgImage = nextBg;
       if (clean) { state.links = clean; }
-
       applyTheme(state.settings.theme);
-      Promise.all([persistSettingsNow(), persistLinks(), persistBgImage(state.bgImage)]).then(function () {
-        applyBackground();
-        applyLayout();
-        applySpotlight();
-        applyClock();
-        applyDockIcon();
-        applyMotionPreference();
-        syncView();
-        syncBgPanels();
-        syncClockVisible();
-        syncSettingsPanels();
-        renderEngineUI();
-        renderLinks();
-        updateGlassTint(true);
-        toast('备份已导入');
+      Promise.all([persistSettingsNow(), persistLinks(), persistBgImage(state.bgImage)]).then(function (results) {
+        if (!importing) { return; }
+        setDataBansy(false);
+        let anyFailed = false;
+        for (let i = 0; i < results.length; i += 1) { if (results[i] === false) { anyFailed = true; } }
+        if (anyFailed) {
+          // 写入失败时不谎报成功，让用户明确知道备份未落盘
+          applyAllFromState();
+          toast('备份写入失败，本次改动可能未保存');
+          return;
+        }
+        applyAllFromState();
+        toast(skipped > 0 ? '备份已导入，另有 ' + skipped + ' 条捷径未导入（无效或超出上限）' : '备份已导入');
       });
     };
     reader.onerror = function () { toast('备份文件读取失败'); };
@@ -2196,7 +2235,9 @@
   });
 
   dataReset.addEventListener('click', function () {
+    if (importing) { toast('正在导入备份，请稍候'); return; }
     confirmAction('将清空当前所有捷径，恢复为默认的几个站点。此操作不可撤销。', function () {
+      if (importing) { toast('正在导入备份，请稍候'); return; }
       state.links = DEFAULT_LINKS.map(function (l) {
         return { id: uid(), name: l.name, url: safeHttpUrl(l.url), pinned: true };
       });
@@ -2267,6 +2308,54 @@
     }
   });
 
+  // ---------------- 多标签同步 ----------------
+  // 多个新标签页会同时打开，各自持有一份内存 state；任一标签页改动后浏览器广播 storage.onChanged。
+  // 不监听就会互相覆盖（A 删卡片、B 加卡片，最后写盘的那个把另一个的改动冲掉）。
+  function setupStorageSync() {
+    const onChanged = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) ? chrome.storage.onChanged : null;
+    if (!onChanged || typeof onChanged.addListener !== 'function') { return; }
+    onChanged.addListener(function (changes, area) {
+      if (!changes || typeof changes !== 'object') { return; }
+      if (area && area !== 'local') { return; }
+      let settingsChanged = false;
+      if (changes[KEY_SETTINGS]) {
+        const next = sanitizeSettings(changes[KEY_SETTINGS].newValue);
+        if (JSON.stringify(next) !== JSON.stringify(state.settings)) {
+          state.settings = next;
+          settingsChanged = true;
+        }
+      }
+      if (changes[KEY_LINKS]) {
+        const clean = sanitizeLinks(changes[KEY_LINKS].newValue);
+        if (clean && JSON.stringify(clean) !== JSON.stringify(state.links)) {
+          state.links = clean;
+          renderLinks();
+        }
+      }
+      if (changes[KEY_BG]) {
+        const nextBg = safeBgSource(changes[KEY_BG].newValue);
+        if (nextBg !== state.bgImage) {
+          state.bgImage = nextBg;
+          updateGlassTint(true);
+        }
+      }
+      if (settingsChanged) {
+        applyTheme(state.settings.theme);
+        applyBackground();
+        applyLayout();
+        applySpotlight();
+        applyClock();
+        applyDockIcon();
+        applyMotionPreference();
+        syncView();
+        syncBgPanels();
+        syncClockVisible();
+        syncSettingsPanels();
+        renderEngineUI();
+      }
+    });
+  }
+
   /* ---------------- 启动 ---------------- */
 
   async function init() {
@@ -2330,6 +2419,7 @@
     renderEngineUI();
     renderLinks();
     updateGlassTint(true);
+    setupStorageSync();
 
     searchInput.focus();
     window.setTimeout(function () { searchInput.focus(); }, 80);
