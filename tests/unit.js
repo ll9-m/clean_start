@@ -11,7 +11,7 @@ function stubElement() {
   return new Proxy(el, { get(t, k) { if (k in t) { return t[k]; } return function () { return stubElement(); }; } });
 }
 function loadFunctions() {
-  const names = ['ENGINES', 'DEFAULT_SETTINGS', 'KEY_SETTINGS', 'MAX_LINKS', 'MAX_IMPORT_BYTES', 'safeHttpUrl', 'safeTemplate', 'normalizeUrl', 'safeBgSource', 'sanitizeSettings', 'sanitizeLinks', 'calcExpression', 'formatCalc', 'looksLikeUrl', 'hostOf', 'faviconOf', 'clampVeil', 'safeHexColor', 'clampRotate', 'sanitizeSlides', 'MAX_SLIDES'];
+  const names = ['ENGINES', 'DEFAULT_SETTINGS', 'KEY_SETTINGS', 'MAX_LINKS', 'MAX_IMPORT_BYTES', 'safeHttpUrl', 'safeTemplate', 'normalizeUrl', 'safeBgSource', 'sanitizeSettings', 'sanitizeLinks', 'calcExpression', 'formatCalc', 'looksLikeUrl', 'hostOf', 'faviconOf', 'clampVeil', 'safeHexColor', 'clampRotate', 'sanitizeSlides', 'MAX_SLIDES', 'mergeSlides', 'slideMoveIndex'];
   const marker = '\n  init();\n}());';
   if (src.indexOf(marker) < 0) { throw new Error('找不到 IIFE 结尾，无法导出纯函数'); }
   const code = src.replace(marker, '\n  return { ' + names.join(', ') + ' };\n}());');
@@ -58,6 +58,21 @@ if (require.main === module) {
     eq('sanitizeSlides 去重', f.sanitizeSlides([imgs[0], imgs[0], imgs[1]]).length, 2);
     eq('sanitizeSlides 拒绝非位图 data URL', f.sanitizeSlides(['data:image/svg+xml;base64,PHN2Zz4=', 'javascript:alert(1)', 'https://a.example/x.png']).length, 0);
     eq('sanitizeSlides 非数组返回空', f.sanitizeSlides('nope').length, 0);
+    // 合并轮播池：保留现有顺序、追加新图、去重、最多 12 张
+    eq('mergeSlides 追加并去重', f.mergeSlides([imgs[0], imgs[1]], [imgs[1], imgs[2]]).length, 3);
+    eq('mergeSlides 保留现有在前', f.mergeSlides([imgs[0], imgs[1]], [imgs[2]])[0], imgs[0]);
+    eq('mergeSlides 新图排在后面', f.mergeSlides([imgs[0]], [imgs[2]])[1], imgs[2]);
+    eq('mergeSlides 不超过 12 张', f.mergeSlides(imgs.slice(0, 10), imgs.slice(5, 20)).length, f.MAX_SLIDES);
+    eq('mergeSlides 现有为空时直接用备份', f.mergeSlides([], [imgs[0], imgs[1]]).length, 2);
+    eq('mergeSlides 忽略非法项', f.mergeSlides([imgs[0]], ['javascript:alert(1)', 'data:image/svg+xml;base64,PHN2Zz4=']).length, 1);
+    // 缩略图排序下标：把 from 移到 target 之前 / 之后
+    eq('slideMoveIndex 后移一位（after）', f.slideMoveIndex(0, 1, true), 1);
+    eq('slideMoveIndex 后移一位（before）', f.slideMoveIndex(0, 1, false), 0);
+    eq('slideMoveIndex 移到后面', f.slideMoveIndex(0, 2, true), 2);
+    eq('slideMoveIndex 移到前面', f.slideMoveIndex(2, 0, false), 0);
+    eq('slideMoveIndex 把 C 放到 B 之后（位置不变）', f.slideMoveIndex(2, 1, true), 2);
+    eq('slideMoveIndex 把 C 放到 B 之前', f.slideMoveIndex(2, 1, false), 1);
+    eq('slideMoveIndex 自己到自己返回 -1', f.slideMoveIndex(1, 1, true), -1);
   }());
   module.exports.done();
 }

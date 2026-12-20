@@ -57,7 +57,7 @@
   const KEY_BG = 'cs_bg_image';
   const KEY_BG_SLIDES = 'cs_bg_slides';
   // 应用版本：与 manifest.json / package.json 的 version 保持一致（tests/static.js 会校验三处相同）
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
 
   const MAX_LINKS = 200;
   // 本机多图轮播：最多 12 张，单张压缩后 base64 上限 4MB；导入上限须容纳自己导出的备份
@@ -286,6 +286,16 @@
     return out;
   }
 
+  // 合并两组轮播图：保留先出现的顺序、去重、最多 MAX_SLIDES 张；任一侧非法项先经 sanitizeSlides 清洗
+  function mergeSlides(existing, incoming) {
+    const base = sanitizeSlides(existing);
+    const extra = sanitizeSlides(incoming);
+    for (let i = 0; i < extra.length && base.length < MAX_SLIDES; i += 1) {
+      if (base.indexOf(extra[i]) < 0) { base.push(extra[i]); }
+    }
+    return base;
+  }
+
   function sanitizeLinks(raw) {
     if (!Array.isArray(raw)) { return null; }
     const seen = Object.create(null);
@@ -394,6 +404,7 @@
   const bgPreviewKind = $('bg-preview-kind');
   const bgPreviewClear = $('bg-preview-clear');
   const bgImagePanel = $('bg-image-panel');
+  const bgPoolPanel = $('bg-pool-panel');
   const bgColorPanel = $('bg-color-panel');
   const bgUpload = $('bg-upload');
   const bgFile = $('bg-file');
@@ -434,6 +445,7 @@
   const dataImport = $('data-import');
   const dataFile = $('data-file');
   const dataReset = $('data-reset');
+  const importMergeBg = $('import-merge-bg');
   const linkModal = $('link-modal');
   const linkModalTitle = $('link-modal-title');
   const linkName = $('link-name');
@@ -1124,6 +1136,8 @@
     });
     bgImagePanel.hidden = mode !== 'image';
     bgColorPanel.hidden = mode !== 'color';
+    // 轮播池独立于背景模式：即使当前是纯色/默认背景（或刚隐藏了当前图），只要池里有图就仍显示，可点一张恢复
+    if (bgPoolPanel) { bgPoolPanel.hidden = !(mode === 'image' || state.bgSlides.length > 0); }
     const disabled = mode === 'default' ? 'true' : 'false';
     veilRow.dataset.disabled = disabled;
     if (veilFocusRow) { veilFocusRow.dataset.disabled = disabled; }
@@ -1263,6 +1277,16 @@
     slideTimer = setTimeout(function () { slideTimer = null; tickSlide(); }, clampRotate(state.settings.bgRotate) * 1000);
   }
 
+  // 把轮播池里的某张设为当前背景并立即落盘（轮播 tick 与手动选图共用）
+  function setBgImageFromPool(src) {
+    state.bgImage = src;
+    persistBgImage(src);
+    applyBackground();
+    syncBgPreview();
+    markActiveSlide();
+    updateGlassTint(true);
+  }
+
   function tickSlide() {
     if (!slideActive()) { return; }
     // 后台标签页不推进轮播：每个新标签页都是独立页面实例，各自计时会让多开时切换速度翻倍
@@ -1270,15 +1294,28 @@
     let i = state.bgSlides.indexOf(state.bgImage);
     if (i < 0) { i = -1; }
     const next = state.bgSlides[(i + 1) % state.bgSlides.length];
-    if (next && next !== state.bgImage) {
-      state.bgImage = next;
-      persistBgImage(next);
-      applyBackground();
-      syncBgPreview();
-      markActiveSlide();
-      updateGlassTint(true);
-    }
+    if (next && next !== state.bgImage) { setBgImageFromPool(next); }
     scheduleSlide();
+  }
+
+  // 点一张缩略图：设为当前背景并暂停自动轮播（否则下一拍就被换走，等于选不了）
+  function chooseSlide(index) {
+    if (index < 0 || index >= state.bgSlides.length) { return; }
+    const src = state.bgSlides[index];
+    const wasPlaying = !!state.settings.bgPlay;
+    const changed = src !== state.bgImage;
+    if (changed) { setBgImageFromPool(src); }
+    // 从纯色 / 默认背景 / 隐藏状态点选缩略图，也要切回图片模式（否则选了看不到）
+    const modeChanged = state.settings.bgMode !== 'image';
+    if (modeChanged) { state.settings.bgMode = 'image'; }
+    if (state.settings.bgPlay) { state.settings.bgPlay = false; }
+    if (modeChanged || wasPlaying) { persistSettingsNow(); }
+    applyBackground();
+    syncBgPanels();
+    applySlides();
+    updateGlassTint(true);
+    if (changed || modeChanged) { toast('已设为当前背景' + (wasPlaying ? '，轮播已暂停' : '')); }
+    else { toast(wasPlaying ? '已暂停轮播' : '已是当前背景'); }
   }
 
   function markActiveSlide() {
@@ -1288,7 +1325,88 @@
       const on = state.bgSlides[idx] === state.bgImage;
       el.classList.toggle('active', on);
       el.setAttribute('aria-current', on ? 'true' : 'false');
+      const pick = el.querySelector('.bg-slide-pick');
+      if (pick) { pick.setAttribute('aria-pressed', on ? 'true' : 'false'); }
     });
+  }
+
+  // 把 from 处的图片移到 target 之前/之后（after=true 表示之后），返回最终下标；无法移动返回 -1
+  function slideMoveIndex(from, target, after) {
+    if (from === target || from < 0 || target < 0) { return -1; }
+    let insertAt = from < target ? target - 1 : target;
+    if (after) { insertAt += 1; }
+    return insertAt;
+  }
+
+  // 调整轮播顺序；applySlides 会重绘缩略图并重置轮播计时器
+  function moveSlide(idx, to) {
+    if (idx < 0 || idx >= state.bgSlides.length || to < 0 || to >= state.bgSlides.length || to === idx) { return false; }
+    const moved = state.bgSlides.splice(idx, 1)[0];
+    state.bgSlides.splice(to, 0, moved);
+    persistBgSlides();
+    applySlides();
+    return true;
+  }
+
+  function moveSlideAndFocus(from, to) {
+    if (!moveSlide(from, to)) { return; }
+    // 重绘后把焦点还给被移动的那张缩略图，便于连续按方向键
+    const el = bgSlidesEl ? bgSlidesEl.querySelector('.bg-slide[data-index="' + to + '"] .bg-slide-pick') : null;
+    if (el) { try { el.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  let slideDragFrom = -1;
+
+  function clearSlideDragMarks() {
+    if (!bgSlidesEl) { return; }
+    Array.prototype.forEach.call(bgSlidesEl.querySelectorAll('.bg-slide'), function (el) {
+      el.classList.remove('dragging', 'drag-over-before', 'drag-over-after');
+    });
+  }
+
+  function onSlideDragStart(e, index) {
+    slideDragFrom = index;
+    const el = e.currentTarget.closest('.bg-slide');
+    if (el) { el.classList.add('dragging'); }
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', 'slide:' + index); } catch (err) { /* ignore */ }
+    }
+  }
+
+  function onSlideDragOver(e, index) {
+    if (slideDragFrom < 0 || slideDragFrom === index) { return; }
+    e.preventDefault();
+    if (e.dataTransfer) { e.dataTransfer.dropEffect = 'move'; }
+    const el = e.currentTarget.closest('.bg-slide');
+    if (!el) { return; }
+    const r = el.getBoundingClientRect();
+    const after = e.clientX > r.left + r.width / 2;
+    Array.prototype.forEach.call(bgSlidesEl.querySelectorAll('.bg-slide'), function (x) {
+      x.classList.remove('drag-over-before', 'drag-over-after');
+    });
+    el.classList.add(after ? 'drag-over-after' : 'drag-over-before');
+  }
+
+  function onSlideDrop(e, targetIndex) {
+    if (slideDragFrom < 0) { return; }
+    e.preventDefault();
+    const from = slideDragFrom;
+    slideDragFrom = -1;
+    const el = e.currentTarget.closest('.bg-slide');
+    const r = el ? el.getBoundingClientRect() : null;
+    const after = !!(r && e.clientX > r.left + r.width / 2);
+    const to = slideMoveIndex(from, targetIndex, after);
+    clearSlideDragMarks();
+    if (to >= 0 && to !== from) {
+      moveSlide(from, to);
+      toast('已调整轮播顺序');
+    }
+  }
+
+  function onSlideDragEnd() {
+    slideDragFrom = -1;
+    clearSlideDragMarks();
   }
 
   function renderSlideThumbs() {
@@ -1298,9 +1416,28 @@
       const item = document.createElement('div');
       item.className = 'bg-slide';
       item.dataset.index = String(index);
-      item.style.backgroundImage = cssUrl(src);
-      item.setAttribute('role', 'img');
-      item.setAttribute('aria-label', '第 ' + (index + 1) + ' 张轮播图片');
+      item.setAttribute('role', 'group');
+      item.setAttribute('aria-label', '第 ' + (index + 1) + ' 张，共 ' + state.bgSlides.length + ' 张');
+
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'bg-slide-pick';
+      pick.draggable = true;
+      pick.style.backgroundImage = cssUrl(src);
+      pick.title = '设为当前背景（拖拽或按 ← / → 调整顺序）';
+      pick.setAttribute('aria-label', '把第 ' + (index + 1) + ' 张设为当前背景');
+      pick.setAttribute('aria-pressed', src === state.bgImage ? 'true' : 'false');
+      pick.addEventListener('click', function () { chooseSlide(index); });
+      pick.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft' && index > 0) { e.preventDefault(); moveSlideAndFocus(index, index - 1); }
+        else if (e.key === 'ArrowRight' && index < state.bgSlides.length - 1) { e.preventDefault(); moveSlideAndFocus(index, index + 1); }
+      });
+      pick.addEventListener('dragstart', function (e) { onSlideDragStart(e, index); });
+      pick.addEventListener('dragover', function (e) { onSlideDragOver(e, index); });
+      pick.addEventListener('drop', function (e) { onSlideDrop(e, index); });
+      pick.addEventListener('dragend', onSlideDragEnd);
+      item.appendChild(pick);
+
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'bg-slide-del';
@@ -1362,7 +1499,7 @@
     toast('已移除 1 张本机图片');
   }
 
-  // 把选中的本机图片逐张压缩后加入轮播池；第一张新增图设为当前背景（保留「选择题图=换背景」的旧习惯）
+  // 把选中的本机图片逐张压缩后追加到轮播池（追加，不覆盖已有图片）；第一张新增图设为当前背景
   function addLocalImages(fileList) {
     const files = Array.prototype.slice.call(fileList || []);
     if (!files.length) { return; }
@@ -2147,8 +2284,34 @@
       if (!rawBg && hadSettings && typeof data.settings.bgImage === 'string') {
         rawBg = data.settings.bgImage;
       }
-      const nextBg = safeBgSource(rawBg);
-      const nextSlides = sanitizeSlides(data.bgSlides);
+      let nextBg = safeBgSource(rawBg);
+      let nextSlides = sanitizeSlides(data.bgSlides);
+      // 默认「合并壁纸」：把备份里的轮播图并入现有轮播池（去重、最多 12 张），并保留当前壁纸与轮播开关，
+      // 不会因为导入一份旧备份把正在用的壁纸/轮播冲掉。取消勾选才按备份原样覆盖。
+      const mergeBg = !!(importMergeBg && importMergeBg.checked);
+      const incomingSlideCount = nextSlides.length;
+      let mergedCount = 0;
+      if (mergeBg && (state.bgSlides.length > 0 || state.bgImage)) {
+        // 现有池排在前；当前背景若是本机 data 图但不在池里（例如早先单图上传），视为现有第一张
+        const existingBg = state.bgImage;
+        const existingPool = sanitizeSlides(state.bgSlides);
+        if (existingBg && /^data:image\//i.test(existingBg) && existingPool.indexOf(existingBg) < 0 && existingPool.length < MAX_SLIDES) {
+          existingPool.unshift(existingBg);
+        }
+        const before = existingPool.length;
+        nextSlides = mergeSlides(existingPool, nextSlides);
+        // 备份只有单张本机背景图（旧版导出没有 bgSlides 字段）时，也把它并入轮播池
+        if (nextBg && /^data:image\//i.test(nextBg) && nextSlides.indexOf(nextBg) < 0 && nextSlides.length < MAX_SLIDES) {
+          nextSlides.push(nextBg);
+        }
+        mergedCount = nextSlides.length - before;
+        nextSettings.bgMode = state.settings.bgMode;
+        nextSettings.bgColor = state.settings.bgColor;
+        nextSettings.bgPlay = state.settings.bgPlay;
+        nextSettings.bgRotate = state.settings.bgRotate;
+        if (existingBg) { nextBg = existingBg; }
+        if (nextSettings.bgPlay && (nextSlides.length < 2 || nextSettings.bgMode !== 'image')) { nextSettings.bgPlay = false; }
+      }
       const rawLinks = Array.isArray(data.links) ? data.links : null;
       const clean = rawLinks ? sanitizeLinks(rawLinks) : null;
       const skipped = clean ? rawLinks.length - clean.length : 0;
@@ -2171,7 +2334,10 @@
           return;
         }
         applyAllFromState();
-        toast(skipped > 0 ? '备份已导入，另有 ' + skipped + ' 条捷径未导入（无效或超出上限）' : '备份已导入');
+        const base = skipped > 0 ? '备份已导入，另有 ' + skipped + ' 条捷径未导入（无效或超出上限）' : '备份已导入';
+        if (mergeBg && mergedCount > 0) { toast(base + '，已合并 ' + mergedCount + ' 张轮播图'); }
+        else if (mergeBg && incomingSlideCount > 0) { toast(base + '，轮播池已满或备份图片都已存在，未新增轮播图'); }
+        else { toast(base); }
       });
     };
     reader.onerror = function () { toast('备份文件读取失败'); };
@@ -2427,7 +2593,25 @@
   });
 
   bgClear.addEventListener('click', clearBackground);
-  bgPreviewClear.addEventListener('click', clearBackground);
+  bgPreviewClear.addEventListener('click', function () {
+    // 预览右上角的 × 只移除「当前背景」；轮播池里还有图时保留它们（可再从缩略图里选一张），
+    // 避免用户只想换掉当前图却把整个轮播池清空。池子为空时等同于清除自定义背景。
+    if (state.bgSlides.length > 0) {
+      state.bgImage = '';
+      state.settings.bgMode = 'default';
+      state.settings.bgPlay = false;
+      stopSlideTimer();
+      persistBgImage('');
+      persistSettingsNow();
+      applyBackground();
+      syncBgPanels();
+      applySlides();
+      updateGlassTint(true);
+      toast('已隐藏当前背景，轮播图已保留');
+      return;
+    }
+    clearBackground();
+  });
 
   bgColor.addEventListener('input', function () {
     const c = bgColor.value;
