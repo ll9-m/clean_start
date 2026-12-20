@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "轻起始页",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "一个干净的浏览器起始页：搜索、自定义背景、常用网站捷径。",
   "author": "Clean Start",
   "chrome_url_overrides": {

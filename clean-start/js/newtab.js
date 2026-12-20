@@ -56,6 +56,8 @@
   const KEY_LINKS = 'cs_links';
   const KEY_BG = 'cs_bg_image';
   const KEY_BG_SLIDES = 'cs_bg_slides';
+  // 应用版本：与 manifest.json / package.json 的 version 保持一致（tests/static.js 会校验三处相同）
+  const APP_VERSION = '1.1.0';
 
   const MAX_LINKS = 200;
   // 本机多图轮播：最多 12 张，单张压缩后 base64 上限 4MB；导入上限须容纳自己导出的备份
@@ -452,6 +454,7 @@
   const confirmCancel = $('confirm-cancel');
   const confirmOk = $('confirm-ok');
   const toastEl = $('toast');
+  const appVersionEl = $('app-version');
 
   /* ---------------- 工具 ---------------- */
 
@@ -2817,6 +2820,7 @@
     applySlides();
     updateGlassTint(true);
     setupStorageSync();
+    if (appVersionEl) { appVersionEl.textContent = '轻起始页 v' + APP_VERSION; }
 
     searchInput.focus();
     window.setTimeout(function () { searchInput.focus(); }, 80);

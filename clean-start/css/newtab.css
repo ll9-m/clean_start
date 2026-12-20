@@ -927,6 +927,15 @@ body {
 .drawer-body::-webkit-scrollbar { width: 8px; }
 .drawer-body::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
 
+.drawer-version {
+  margin: 0;
+  padding: 0 0 16px;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: var(--text-faint);
+}
+
 /* ---------------- 设置分组（原生 details，零 JS 折叠） ---------------- */
 
 .group { border-bottom: 1px solid var(--stroke); }
