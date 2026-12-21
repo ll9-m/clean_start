@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "轻起始页",
+  "version": "1.2.0",
+  "description": "一个干净的浏览器起始页：搜索、自定义背景、常用网站捷径。",
+  "author": "Clean Start",
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
