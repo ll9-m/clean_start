@@ -57,7 +57,7 @@
   const KEY_BG = 'cs_bg_image';
   const KEY_BG_SLIDES = 'cs_bg_slides';
   // 应用版本：与 manifest.json / package.json 的 version 保持一致（tests/static.js 会校验三处相同）
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
 
   const MAX_LINKS = 200;
   // 本机多图轮播：最多 12 张，单张压缩后 base64 上限 4MB；导入上限须容纳自己导出的备份
@@ -771,9 +771,6 @@
     });
   }
 
-<<<<<<< HEAD
-  // 媒体查询监听器现在在 setupCleanup() 中设置和清理
-=======
   if (systemDarkMql) {
     const onSystemChange = function () {
       if (state.settings.theme !== 'system') { return; }
@@ -784,7 +781,6 @@
     if (systemDarkMql.addEventListener) { systemDarkMql.addEventListener('change', onSystemChange); }
     else if (systemDarkMql.addListener) { systemDarkMql.addListener(onSystemChange); }
   }
->>>>>>> recovered-history
 
   /* ---------------- 布局 / 动效 / 极简视图 ---------------- */
 
@@ -814,15 +810,11 @@
     syncMotionPanel();
   }
 
-<<<<<<< HEAD
-  // 媒体查询监听器现在在 setupCleanup() 中设置和清理
-=======
   if (reduceMotionMql) {
     const onMotionChange = function () { applyMotionPreference(); };
     if (reduceMotionMql.addEventListener) { reduceMotionMql.addEventListener('change', onMotionChange); }
     else if (reduceMotionMql.addListener) { reduceMotionMql.addListener(onMotionChange); }
   }
->>>>>>> recovered-history
 
   // 极简模式：只持久化开关本身；是否展开每次新开标签页都回到一级（收起）
   function syncView() {
@@ -3016,85 +3008,6 @@
 
     searchInput.focus();
     window.setTimeout(function () { searchInput.focus(); }, 80);
-<<<<<<< HEAD
-    
-    // 添加页面卸载时的清理
-    setupCleanup();
-  }
-
-  /* ---------------- 清理函数 ---------------- */
-  
-  function setupCleanup() {
-    // 存储需要清理的引用
-    const cleanupRefs = {
-      mediaListeners: [],
-      timers: []
-    };
-    
-    // 保存媒体查询监听器引用以便清理
-    if (systemDarkMql) {
-      const onSystemChange = function () {
-        if (state.settings.theme !== 'system') { return; }
-        const scheme = resolveScheme('system');
-        root.dataset.scheme = scheme;
-        root.style.colorScheme = scheme;
-      };
-      
-      if (systemDarkMql.addEventListener) { 
-        systemDarkMql.addEventListener('change', onSystemChange);
-        cleanupRefs.mediaListeners.push({ mql: systemDarkMql, handler: onSystemChange, type: 'change' });
-      }
-      else if (systemDarkMql.addListener) { 
-        systemDarkMql.addListener(onSystemChange);
-        cleanupRefs.mediaListeners.push({ mql: systemDarkMql, handler: onSystemChange, type: 'listener' });
-      }
-    }
-    
-    if (reduceMotionMql) {
-      const onMotionChange = function () { applyMotionPreference(); };
-      
-      if (reduceMotionMql.addEventListener) { 
-        reduceMotionMql.addEventListener('change', onMotionChange);
-        cleanupRefs.mediaListeners.push({ mql: reduceMotionMql, handler: onMotionChange, type: 'change' });
-      }
-      else if (reduceMotionMql.addListener) { 
-        reduceMotionMql.addListener(onMotionChange);
-        cleanupRefs.mediaListeners.push({ mql: reduceMotionMql, handler: onMotionChange, type: 'listener' });
-      }
-    }
-    
-    // 页面卸载时执行清理
-    window.addEventListener('pagehide', function cleanup() {
-      // 清理媒体查询监听器
-      cleanupRefs.mediaListeners.forEach(function(ref) {
-        if (ref.type === 'change' && ref.mql.removeEventListener) {
-          ref.mql.removeEventListener('change', ref.handler);
-        } else if (ref.type === 'listener' && ref.mql.removeListener) {
-          ref.mql.removeListener(ref.handler);
-        }
-      });
-      
-      // 清理定时器（如果有的话）
-      if (window.slideTimer) {
-        clearTimeout(window.slideTimer);
-        delete window.slideTimer;
-      }
-      
-      if (window.clockTimer) {
-        clearTimeout(window.clockTimer);
-        delete window.clockTimer;
-      }
-      
-      if (window.lensAlignTimer) {
-        clearTimeout(window.lensAlignTimer);
-        delete window.lensAlignTimer;
-      }
-      
-      // 移除自身监听器
-      window.removeEventListener('pagehide', cleanup);
-    });
-=======
->>>>>>> recovered-history
   }
 
   init();
