@@ -771,7 +771,20 @@
     });
   }
 
+<<<<<<< HEAD
   // 媒体查询监听器现在在 setupCleanup() 中设置和清理
+=======
+  if (systemDarkMql) {
+    const onSystemChange = function () {
+      if (state.settings.theme !== 'system') { return; }
+      const scheme = resolveScheme('system');
+      root.dataset.scheme = scheme;
+      root.style.colorScheme = scheme;
+    };
+    if (systemDarkMql.addEventListener) { systemDarkMql.addEventListener('change', onSystemChange); }
+    else if (systemDarkMql.addListener) { systemDarkMql.addListener(onSystemChange); }
+  }
+>>>>>>> recovered-history
 
   /* ---------------- 布局 / 动效 / 极简视图 ---------------- */
 
@@ -801,7 +814,15 @@
     syncMotionPanel();
   }
 
+<<<<<<< HEAD
   // 媒体查询监听器现在在 setupCleanup() 中设置和清理
+=======
+  if (reduceMotionMql) {
+    const onMotionChange = function () { applyMotionPreference(); };
+    if (reduceMotionMql.addEventListener) { reduceMotionMql.addEventListener('change', onMotionChange); }
+    else if (reduceMotionMql.addListener) { reduceMotionMql.addListener(onMotionChange); }
+  }
+>>>>>>> recovered-history
 
   // 极简模式：只持久化开关本身；是否展开每次新开标签页都回到一级（收起）
   function syncView() {
@@ -2995,6 +3016,7 @@
 
     searchInput.focus();
     window.setTimeout(function () { searchInput.focus(); }, 80);
+<<<<<<< HEAD
     
     // 添加页面卸载时的清理
     setupCleanup();
@@ -3071,6 +3093,8 @@
       // 移除自身监听器
       window.removeEventListener('pagehide', cleanup);
     });
+=======
+>>>>>>> recovered-history
   }
 
   init();
