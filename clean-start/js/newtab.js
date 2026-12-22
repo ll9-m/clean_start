@@ -57,7 +57,7 @@
   const KEY_BG = 'cs_bg_image';
   const KEY_BG_SLIDES = 'cs_bg_slides';
   // 应用版本：与 manifest.json / package.json 的 version 保持一致（tests/static.js 会校验三处相同）
-  const APP_VERSION = '1.2.1';
+  const APP_VERSION = '1.2.2';
 
   const MAX_LINKS = 200;
   // 本机多图轮播：最多 12 张，单张压缩后 base64 上限 4MB；导入上限须容纳自己导出的备份
@@ -462,6 +462,7 @@
   const linkCancel = $('link-cancel');
   const linkSave = $('link-save');
   const confirmModal = $('confirm-modal');
+  const confirmTitle = $('confirm-title');
   const confirmText = $('confirm-text');
   const confirmCancel = $('confirm-cancel');
   const confirmOk = $('confirm-ok');
@@ -710,15 +711,31 @@
     }
   }
 
+  // 抽屉遮罩的显隐有自己的过渡：关闭后 240ms 才隐藏。若在此时段内再次打开，
+  // 旧的隐藏定时器 / 加 open 的 rAF 必须取消，否则遮罩会在抽屉打开时被藏掉（点击外部无法关闭）。
+  let drawerScrimTimer = null;
+  let drawerScrimFrame = null;
+
   function openDrawer() {
+    if (drawerScrimFrame !== null) { cancelAnimationFrame(drawerScrimFrame); drawerScrimFrame = null; }
+    clearTimeout(drawerScrimTimer);
+    drawerScrimTimer = null;
     drawerScrim.hidden = false;
-    requestAnimationFrame(function () { drawerScrim.classList.add('open'); });
+    drawerScrimFrame = requestAnimationFrame(function () {
+      drawerScrimFrame = null;
+      drawerScrim.classList.add('open');
+    });
     openLayer(drawer);
   }
 
   function closeDrawer() {
+    if (drawerScrimFrame !== null) { cancelAnimationFrame(drawerScrimFrame); drawerScrimFrame = null; }
+    clearTimeout(drawerScrimTimer);
     drawerScrim.classList.remove('open');
-    setTimeout(function () { drawerScrim.hidden = true; }, 240);
+    drawerScrimTimer = setTimeout(function () {
+      drawerScrim.hidden = true;
+      drawerScrimTimer = null;
+    }, 240);
     closeLayer(drawer);
   }
 
@@ -740,7 +757,12 @@
     renderDock();
   }
 
-  function confirmAction(text, onOk) {
+  // opts 可指定标题 / 确认按钮文案 / 是否危险样式；默认按「删除」处理，避免其它确认动作沿用删除文案
+  function confirmAction(text, onOk, opts) {
+    const o = opts || {};
+    confirmTitle.textContent = o.title || '删除这个捷径？';
+    confirmOk.textContent = o.okLabel || '删除';
+    confirmOk.classList.toggle('danger', o.danger === undefined ? true : !!o.danger);
     confirmText.textContent = text;
     pendingConfirm = onOk;
     openLayer(confirmModal);
@@ -2799,7 +2821,7 @@
         renderLinks();
         toast('已重置为默认捷径');
       });
-    });
+    }, { title: '重置为默认捷径？', okLabel: '重置', danger: true });
   });
 
   document.addEventListener('keydown', function (e) {
