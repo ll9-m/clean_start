@@ -2253,7 +2253,7 @@
   function importData(file) {
     if (importing) { return; }
     if (file.size > MAX_IMPORT_BYTES) {
-      toast('备份文件过大（上限 30MB）');
+      toast('备份文件过大（上限 ' + Math.round(MAX_IMPORT_BYTES / (1024 * 1024)) + 'MB）');
       return;
     }
     const reader = new FileReader();
